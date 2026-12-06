@@ -1134,7 +1134,11 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _pingVisible() async {
-    final urls = hubServers.take(80).map((server) => server.address).toList();
+    await pingServers(hubServers.map((server) => server.address).toList());
+  }
+
+  Future<void> pingServers(List<String> addresses) async {
+    final urls = addresses.take(80).toList();
     if (urls.isEmpty) {
       return;
     }

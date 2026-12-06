@@ -26,6 +26,8 @@ class ServersScreen extends StatefulWidget {
 class _ServersScreenState extends State<ServersScreen> {
   final TextEditingController _search = TextEditingController();
   bool _initialized = false;
+  Timer? _pingTimer;
+  List<String> _pingTargets = const [];
 
   @override
   void initState() {
@@ -46,8 +48,27 @@ class _ServersScreenState extends State<ServersScreen> {
 
   @override
   void dispose() {
+    _pingTimer?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  bool _sameTargets(List<String> addresses) {
+    if (addresses.length != _pingTargets.length) {
+      return false;
+    }
+    return addresses.every(_pingTargets.contains);
+  }
+
+  void _schedulePing(List<String> addresses) {
+    if (_sameTargets(addresses)) {
+      return;
+    }
+    _pingTargets = addresses;
+    _pingTimer?.cancel();
+    _pingTimer = Timer(const Duration(milliseconds: 400), () {
+      widget.controller.pingServers(addresses.take(80).toList());
+    });
   }
 
   Future<void> _openDetails(HubServer server) async {
@@ -124,6 +145,7 @@ class _ServersScreenState extends State<ServersScreen> {
           }
           return true;
         }).toList();
+        _schedulePing(servers.map((server) => server.address).toList());
         final totalPlayers = controller.hubServers
             .fold<int>(0, (sum, server) => sum + server.players);
         return Column(
