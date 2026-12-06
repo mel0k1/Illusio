@@ -321,7 +321,10 @@ where
             let index = started;
             started += 1;
             let attempt = Arc::clone(&attempt);
-            let sender = original.as_ref().expect("sender alive until all started").clone();
+            let sender = original
+                .as_ref()
+                .expect("sender alive until all started")
+                .clone();
             thread::spawn(move || {
                 let result = std::panic::catch_unwind(AssertUnwindSafe(|| attempt(index)))
                     .unwrap_or_else(|_| Err("попытка завершилась аварийно".to_string()));
@@ -435,7 +438,10 @@ fn save_server_cache_at(path: &std::path::Path, servers: &[HubServer]) {
 fn load_server_cache_at(path: &std::path::Path) -> Option<(Vec<HubServer>, u64)> {
     let raw = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
-    let saved_at = value.get("savedAt").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let saved_at = value
+        .get("savedAt")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
     let servers: Vec<HubServer> =
         serde_json::from_value(value.get("servers").cloned().unwrap_or_default()).ok()?;
     Some((servers, saved_at))
@@ -785,18 +791,14 @@ mod tests {
 
     #[test]
     fn race_returns_first_success() {
-        let (value, index) = race_candidates(
-            3,
-            Duration::from_millis(30),
-            |index| match index {
-                0 => Err("первая упала".to_string()),
-                1 => {
-                    thread::sleep(Duration::from_millis(40));
-                    Ok("вторая".to_string())
-                }
-                _ => Err("третья упала".to_string()),
-            },
-        )
+        let (value, index) = race_candidates(3, Duration::from_millis(30), |index| match index {
+            0 => Err("первая упала".to_string()),
+            1 => {
+                thread::sleep(Duration::from_millis(40));
+                Ok("вторая".to_string())
+            }
+            _ => Err("третья упала".to_string()),
+        })
         .unwrap();
         assert_eq!(index, 1);
         assert_eq!(value, "вторая");
@@ -806,20 +808,13 @@ mod tests {
     fn race_starts_candidates_with_stagger() {
         let stamps = Arc::new(Mutex::new(Vec::<(usize, Instant)>::new()));
         let closure_stamps = Arc::clone(&stamps);
-        let (_, index) = race_candidates(
-            2,
-            Duration::from_millis(120),
-            move |index| {
-                closure_stamps
-                    .lock()
-                    .unwrap()
-                    .push((index, Instant::now()));
-                if index == 0 {
-                    thread::sleep(Duration::from_millis(500));
-                }
-                Ok(format!("кандидат {index}"))
-            },
-        )
+        let (_, index) = race_candidates(2, Duration::from_millis(120), move |index| {
+            closure_stamps.lock().unwrap().push((index, Instant::now()));
+            if index == 0 {
+                thread::sleep(Duration::from_millis(500));
+            }
+            Ok(format!("кандидат {index}"))
+        })
         .unwrap();
         assert_eq!(index, 1);
         let stamps = stamps.lock().unwrap().clone();
@@ -837,26 +832,17 @@ mod tests {
 
     #[test]
     fn race_collects_errors_of_all_candidates() {
-        let failures = race_candidates::<String, _>(
-            2,
-            Duration::from_millis(20),
-            |index| Err(format!("отказ {index}")),
-        )
+        let failures = race_candidates::<String, _>(2, Duration::from_millis(20), |index| {
+            Err(format!("отказ {index}"))
+        })
         .unwrap_err();
-        assert_eq!(
-            failures,
-            vec!["отказ 0".to_string(), "отказ 1".to_string()]
-        );
+        assert_eq!(failures, vec!["отказ 0".to_string(), "отказ 1".to_string()]);
     }
 
     #[test]
     fn race_rejects_empty_candidate_list() {
-        let error = race_candidates(
-            0,
-            Duration::from_millis(10),
-            |_| Ok(String::new()),
-        )
-        .unwrap_err();
+        let error =
+            race_candidates(0, Duration::from_millis(10), |_| Ok(String::new())).unwrap_err();
         assert_eq!(error, vec!["список URL пуст".to_string()]);
     }
 
@@ -866,10 +852,7 @@ mod tests {
         let candidates = hub_candidates("");
         assert_eq!(
             candidates,
-            vec![
-                FALLBACK_HUB_URL.to_string(),
-                DEFAULT_HUB_URL.to_string()
-            ]
+            vec![FALLBACK_HUB_URL.to_string(), DEFAULT_HUB_URL.to_string()]
         );
         let candidates = hub_candidates("https://hub.example.com");
         assert_eq!(candidates, vec!["https://hub.example.com/".to_string()]);
