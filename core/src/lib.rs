@@ -467,16 +467,17 @@ pub unsafe extern "C" fn illusio_scan_mods(raw: *const c_char) -> *mut c_char {
     guarded(|| {
         let payload = read_ptr(raw);
         let trimmed = payload.trim();
-        let (dir_raw, loader_dir) = if trimmed.starts_with('{') {
+        let (dir_raw, compat_raw, loader_dir) = if trimmed.starts_with('{') {
             match serde_json::from_str::<serde_json::Value>(trimmed) {
                 Ok(value) => (
                     value["path"].as_str().unwrap_or_default().to_string(),
+                    value["compat"].as_str().unwrap_or_default().to_string(),
                     value["loader_dir"].as_str().unwrap_or_default().to_string(),
                 ),
-                Err(_) => (payload.clone(), String::new()),
+                Err(_) => (payload.clone(), String::new(), String::new()),
             }
         } else {
-            (payload, String::new())
+            (payload, String::new(), String::new())
         };
         let dir = PathBuf::from(&dir_raw);
         let metadata = if loader_dir.trim().is_empty() {
@@ -485,12 +486,28 @@ pub unsafe extern "C" fn illusio_scan_mods(raw: *const c_char) -> *mut c_char {
             sys::read_dll_metadata(&PathBuf::from(loader_dir.trim()), &dir)
         };
         match sys::ensure_dir(&dir).and_then(|_| sys::scan_mods(&dir, &metadata)) {
-            Ok(mods) => serde_json::json!({
-                "ok": true,
-                "mods": mods,
-                "path": dir.display().to_string(),
-            })
-            .to_string(),
+            Ok(mut mods) => {
+                let compat = compat_raw.trim().to_string();
+                if !compat.is_empty() {
+                    let compat_path = PathBuf::from(&compat);
+                    let compat_metadata = if loader_dir.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        sys::read_dll_metadata(&PathBuf::from(loader_dir.trim()), &compat_path)
+                    };
+                    if let Ok(extra) = sys::ensure_dir(&compat_path)
+                        .and_then(|_| sys::scan_compat(&compat_path, &compat_metadata))
+                    {
+                        mods.extend(extra);
+                    }
+                }
+                serde_json::json!({
+                    "ok": true,
+                    "mods": mods,
+                    "path": dir.display().to_string(),
+                })
+                .to_string()
+            }
             Err(message) => serde_json::json!({
                 "ok": false,
                 "error": message,
@@ -503,6 +520,22 @@ pub unsafe extern "C" fn illusio_scan_mods(raw: *const c_char) -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn illusio_mods_dir() -> *mut c_char {
     guarded(|| match config::mods_dir() {
+        Some(path) => serde_json::json!({
+            "ok": true,
+            "path": path.display().to_string(),
+        })
+        .to_string(),
+        None => serde_json::json!({
+            "ok": false,
+            "error": "каталог конфигурации не найден",
+        })
+        .to_string(),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn illusio_compat_dir() -> *mut c_char {
+    guarded(|| match config::compat_dir() {
         Some(path) => serde_json::json!({
             "ok": true,
             "path": path.display().to_string(),

@@ -87,11 +87,14 @@ internal static class Subverters
                 Hidesey.TrackMod(assembly);
                 _initMod.Invoke(__instance, new object?[] { assembly });
                 Console.WriteLine($"[ILLUSIO-SUBVERT] загружен {Path.GetFileName(path)}");
+                ModLog.Record($"subverter: {Path.GetFileName(path)}");
             }
             catch (Exception e)
             {
                 Console.WriteLine(
                     $"[ILLUSIO-SUBVERT] {Path.GetFileName(path)}: {e.InnerException?.Message ?? e.Message}");
+                ModLog.Record(
+                    $"subverter failed: {Path.GetFileName(path)}: {e.InnerException?.Message ?? e.Message}");
                 if (assembly != null
                     && !LegacyMods.TryInject(
                         assembly,
@@ -659,6 +662,7 @@ internal class Program
 
     private bool Run()
     {
+        ModDeps.Install();
         var opened = new HashSet<string>(StringComparer.Ordinal) { RobustAssemblyName };
         if (!TryOpenAssembly(RobustAssemblyName, out var clientAssembly))
         {

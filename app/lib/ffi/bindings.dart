@@ -81,6 +81,9 @@ class Core {
   static final Pointer<Utf8> Function() _modsDir = _lib
       .lookup<NativeFunction<VersionNative>>('illusio_mods_dir')
       .asFunction();
+  static final Pointer<Utf8> Function() _compatDir = _lib
+      .lookup<NativeFunction<VersionNative>>('illusio_compat_dir')
+      .asFunction();
   static final Pointer<Utf8> Function() _resPacksDir = _lib
       .lookup<NativeFunction<VersionNative>>('illusio_res_packs_dir')
       .asFunction();
@@ -211,6 +214,8 @@ class Core {
       _withString(dir, _scanMods);
 
   static Map<String, dynamic> modsDir() => _run(_modsDir);
+
+  static Map<String, dynamic> compatDir() => _run(_compatDir);
 
   static Map<String, dynamic> resPacksDir() => _run(_resPacksDir);
 

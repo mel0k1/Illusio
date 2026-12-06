@@ -148,6 +148,7 @@ class AppController extends ChangeNotifier {
   List<ResPackEntry> resPacks = [];
   List<EngineEntry> customEngines = [];
   String modsPath = '';
+  String compatPath = '';
   String resPacksPath = '';
   String dumpsPath = '';
   String logsPath = '';
@@ -556,6 +557,10 @@ class AppController extends ChangeNotifier {
     final modsResult = await Isolate.run(Core.modsDir);
     if (modsResult['ok'] == true) {
       modsPath = modsResult['path']?.toString() ?? '';
+    }
+    final compatResult = await Isolate.run(Core.compatDir);
+    if (compatResult['ok'] == true) {
+      compatPath = compatResult['path']?.toString() ?? '';
     }
     final packsResult = await Isolate.run(Core.resPacksDir);
     if (packsResult['ok'] == true) {
@@ -1657,7 +1662,11 @@ class AppController extends ChangeNotifier {
     }
     final result = await Isolate.run(
       () => Core.scanMods(
-        jsonEncode({'path': modsPath, 'loader_dir': loaderDir}),
+        jsonEncode({
+          'path': modsPath,
+          'compat': compatPath,
+          'loader_dir': loaderDir,
+        }),
       ),
     );
     if (result['ok'] == true) {
@@ -1749,6 +1758,13 @@ class AppController extends ChangeNotifier {
       return;
     }
     await Isolate.run(() => Core.openPath(modsPath));
+  }
+
+  Future<void> openCompatDir() async {
+    if (compatPath.isEmpty) {
+      return;
+    }
+    await Isolate.run(() => Core.openPath(compatPath));
   }
 
   Future<void> openResPacksDir() async {
@@ -1904,6 +1920,9 @@ class AppController extends ChangeNotifier {
       'mods': acz ? overlays : [],
       'mod_dlls': acz ? enabledDllPaths() : [],
       'subverters': acz ? enabledSubverterPaths() : [],
+      'search_dirs': acz
+          ? [modsPath, compatPath].where((path) => path.isNotEmpty).toList()
+          : [],
       'res_packs': acz ? enabledResPackPaths() : [],
       'dump_resources': acz && dumpResources,
       'log_dir': logDir,

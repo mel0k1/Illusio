@@ -63,6 +63,8 @@ pub struct LaunchSpec {
     #[serde(default)]
     pub subverters: Vec<String>,
     #[serde(default)]
+    pub search_dirs: Vec<String>,
+    #[serde(default)]
     pub res_packs: Vec<String>,
     #[serde(default, rename = "dump_resources")]
     pub dump_resources: bool,
@@ -365,6 +367,10 @@ pub fn build_env(spec: &LaunchSpec) -> Vec<(String, String)> {
     let subverters = clean_list(&spec.subverters);
     if !subverters.is_empty() {
         env.push(("SS14_LOADER_SUBVERTERS".into(), subverters.join(";")));
+    }
+    let search_dirs = clean_list(&spec.search_dirs);
+    if !search_dirs.is_empty() {
+        env.push(("SS14_LOADER_SEARCH_DIRS".into(), search_dirs.join(";")));
     }
     let packs = clean_list(&spec.res_packs);
     if !packs.is_empty() {
@@ -786,6 +792,28 @@ mod tests {
         assert!(env.contains(&("SS14_LOADER_SUBVERTERS".into(), "/mods/game.dll".into())));
         assert!(env.contains(&("SS14_LOADER_RES_PACKS".into(), "/packs/HiTech".into())));
         assert!(!env.iter().any(|(key, _)| key == "ILLUSIO_DUMP"));
+    }
+
+    #[test]
+    fn env_carries_search_dirs() {
+        let spec = LaunchSpec {
+            auth_token: "tok".into(),
+            search_dirs: vec!["/mods".into(), " ".into(), "/compat".into()],
+            ..LaunchSpec::default()
+        };
+        let env = build_env(&spec);
+        assert!(env.contains(&("SS14_LOADER_SEARCH_DIRS".into(), "/mods;/compat".into())));
+    }
+
+    #[test]
+    fn env_omits_empty_search_dirs() {
+        let spec = LaunchSpec {
+            auth_token: "tok".into(),
+            search_dirs: vec![" ".into()],
+            ..LaunchSpec::default()
+        };
+        let env = build_env(&spec);
+        assert!(!env.iter().any(|(key, _)| key == "SS14_LOADER_SEARCH_DIRS"));
     }
 
     #[test]

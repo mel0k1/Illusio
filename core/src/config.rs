@@ -327,6 +327,10 @@ pub fn mods_dir() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("mods"))
 }
 
+pub fn compat_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("compat"))
+}
+
 pub fn res_packs_dir() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("respacks"))
 }

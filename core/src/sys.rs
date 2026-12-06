@@ -169,6 +169,25 @@ pub fn scan_mods(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, Stri
     Ok(mods)
 }
 
+pub fn scan_compat(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut mods = scan_mods(dir, metadata)?;
+    let entries =
+        fs::read_dir(dir).map_err(|error| format!("не удалось прочитать каталог: {error}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Ok(sub) = scan_mods(&path, metadata) {
+                mods.extend(sub);
+            }
+        }
+    }
+    mods.sort_by(|left, right| left.file_name.cmp(&right.file_name));
+    Ok(mods)
+}
+
 pub fn read_dll_metadata(loader: &Path, dir: &Path) -> Vec<DllMeta> {
     if !loader.exists() {
         return Vec::new();
@@ -243,6 +262,28 @@ mod tests {
         assert!(mods[0].legacy);
         assert!(!mods[0].game);
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn compat_scan_includes_subdirectories() {
+        let dir = std::env::temp_dir().join(format!("illusio-compat-scan-{}", std::process::id()));
+        let sub = dir.join("marsey-pack");
+        fs::create_dir_all(&sub).unwrap();
+        fs::File::create(dir.join("root.dll")).unwrap();
+        fs::File::create(sub.join("nested.dll")).unwrap();
+        fs::File::create(sub.join("notes.txt")).unwrap();
+        let mods = scan_compat(&dir, &[]).unwrap();
+        assert_eq!(mods.len(), 2);
+        assert_eq!(mods[0].file_name, "nested.dll");
+        assert_eq!(mods[1].file_name, "root.dll");
+        assert!(mods[0].path.contains("marsey-pack"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn compat_scan_missing_dir_is_empty() {
+        let dir = std::env::temp_dir().join("illusio-no-such-compat-dir");
+        assert!(scan_compat(&dir, &[]).unwrap().is_empty());
     }
 
     #[test]
