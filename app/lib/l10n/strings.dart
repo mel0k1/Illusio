@@ -568,6 +568,19 @@ class S {
   String get catalogUrlHint => ru
       ? 'Ссылка на JSON-список модов (пусто — каталог выключен)'
       : 'Link to a JSON mod list (empty — catalog off)';
+  String get localSection =>
+      ru ? 'Локальные серверы' : 'Local servers';
+  String get localHint => ru
+      ? 'Сборки Content.Server в каталоге local-servers рядом с конфигурацией — запуск для разработки и отладки'
+      : 'Content.Server builds under the local-servers folder next to the config — launch for development';
+  String get localStart => ru ? 'Запустить' : 'Start';
+  String get localStop => ru ? 'Остановить' : 'Stop';
+  String get localRunningLabel => ru ? 'работает' : 'running';
+  String get localNotReady =>
+      ru ? 'нет Content.Server внутри' : 'no Content.Server inside';
+  String get localEmpty => ru
+      ? 'Папка local-servers пуста — положите туда сборку Content.Server'
+      : 'The local-servers folder is empty — put a Content.Server build there';
   String resPackTarget(String target) =>
       ru ? 'форк: $target' : 'target: $target';
   String resPackFiles(int count) => ru

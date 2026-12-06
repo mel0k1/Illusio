@@ -132,6 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       _adminGuid.text = controller.adminGuidValue;
       _catalogUrl.text = controller.catalogUrl;
     });
+    controller.loadLocalServers();
     final path = await controller.configDirPath();
     if (!mounted) {
       return;
@@ -1228,6 +1229,101 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                 ],
               ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        _SectionLabel(s.localSection),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: _card(context),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                s.localHint,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+              if (controller.localBuilds.isEmpty)
+                Text(
+                  s.localEmpty,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                )
+              else
+                for (final build in controller.localBuilds)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                build['id']?.toString() ?? '',
+                                style: theme.textTheme.bodyMedium,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (build['ready'] != true)
+                                Text(
+                                  build['hint']?.toString() ?? s.localNotReady,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (build['ready'] == true &&
+                            !(controller.localRunning &&
+                                controller.localRunningId ==
+                                    (build['id']?.toString() ?? '')))
+                          TextButton.icon(
+                            onPressed: controller.localBusy
+                                ? null
+                                : () => controller.startLocalServer(
+                                      build['id']?.toString() ?? '',
+                                    ),
+                            icon: const Icon(Icons.play_arrow_outlined,
+                                size: 18),
+                            label: Text(s.localStart),
+                          ),
+                      ],
+                    ),
+                  ),
+              if (controller.localRunning) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '${s.localRunningLabel} · ${controller.localRunningId} · pid ${controller.localPid}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
+              if (controller.localError.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  controller.localError,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.error,
+                  ),
+                ),
+              ],
+              if (controller.localRunning) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: controller.localBusy
+                      ? null
+                      : controller.stopLocalServer,
+                  icon: const Icon(Icons.stop_outlined, size: 18),
+                  label: Text(s.localStop),
+                ),
+              ],
             ],
           ),
         ),

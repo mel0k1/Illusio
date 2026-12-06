@@ -1769,6 +1769,69 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Локальные серверы Content.Server (для разработки).
+  List<Map<String, dynamic>> localBuilds = [];
+  bool localBusy = false;
+  bool localRunning = false;
+  String localRunningId = '';
+  int localPid = 0;
+  String localError = '';
+
+  Future<void> loadLocalServers() async {
+    final result = await Isolate.run(() => Core.localList('{}'));
+    if (result['ok'] == true) {
+      localBuilds = ((result['builds'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((value) => Map<String, dynamic>.from(value))
+          .toList();
+      notifyListeners();
+    }
+    await refreshLocalStatus();
+  }
+
+  Future<void> refreshLocalStatus() async {
+    final result = Core.localStatus();
+    if (result['ok'] == true) {
+      localRunning = result['running'] == true;
+      localRunningId = result['id']?.toString() ?? '';
+      localPid = (result['pid'] as num?)?.toInt() ?? 0;
+      notifyListeners();
+    }
+  }
+
+  Future<void> startLocalServer(String id) async {
+    if (localBusy || localRunning) {
+      return;
+    }
+    localBusy = true;
+    localError = '';
+    notifyListeners();
+    final result = await Isolate.run(
+      () => Core.localStart(jsonEncode({'id': id})),
+    );
+    localBusy = false;
+    if (result['ok'] == true) {
+      localRunning = true;
+      localRunningId = id;
+      localPid = (result['pid'] as num?)?.toInt() ?? 0;
+    } else {
+      localError = result['error']?.toString() ?? '';
+    }
+    notifyListeners();
+  }
+
+  Future<void> stopLocalServer() async {
+    if (localBusy) {
+      return;
+    }
+    localBusy = true;
+    notifyListeners();
+    Core.localStop();
+    localBusy = false;
+    await refreshLocalStatus();
+    notifyListeners();
+  }
+
   /// Порядок применения DLL-модов: перестановка внутри порядка из настроек.
   void moveDllMod(String path, int delta) {
     final name = path.split(Platform.pathSeparator).last;

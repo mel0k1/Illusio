@@ -13,6 +13,7 @@ pub mod hub;
 pub mod install;
 pub mod ipc;
 mod launch;
+pub mod localsrv;
 pub mod manifest;
 pub mod modules;
 pub mod packs;
@@ -598,6 +599,86 @@ pub unsafe extern "C" fn illusio_mod_download(raw: *const c_char) -> *mut c_char
             })
             .to_string(),
         }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn illusio_local_list(raw: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let payload = read_ptr(raw);
+        let root = if payload.trim().starts_with('{') {
+            serde_json::from_str::<serde_json::Value>(payload.trim())
+                .ok()
+                .and_then(|value| value["root"].as_str().map(str::to_string))
+                .unwrap_or_default()
+        } else {
+            payload
+        };
+        let root = localsrv::servers_root(&root);
+        serde_json::json!({
+            "ok": true,
+            "root": root.display().to_string(),
+            "builds": localsrv::list_builds(&root),
+        })
+        .to_string()
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn illusio_local_start(raw: *const c_char) -> *mut c_char {
+    guarded(
+        || match serde_json::from_str::<localsrv::StartSpec>(read_ptr(raw).trim()) {
+            Ok(spec) => match localsrv::start(&spec) {
+                Ok((pid, log, started)) => serde_json::json!({
+                    "ok": true,
+                    "pid": pid,
+                    "log": log,
+                    "started": started,
+                })
+                .to_string(),
+                Err(message) => serde_json::json!({
+                    "ok": false,
+                    "error": message,
+                })
+                .to_string(),
+            },
+            Err(message) => serde_json::json!({
+                "ok": false,
+                "error": message.to_string(),
+            })
+            .to_string(),
+        },
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn illusio_local_stop() -> *mut c_char {
+    guarded(|| match localsrv::stop() {
+        Ok(stopped) => serde_json::json!({
+            "ok": true,
+            "stopped": stopped,
+        })
+        .to_string(),
+        Err(message) => serde_json::json!({
+            "ok": false,
+            "error": message,
+        })
+        .to_string(),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn illusio_local_status() -> *mut c_char {
+    guarded(|| {
+        let (running, meta) = localsrv::status();
+        let (id, pid) = meta.unwrap_or_default();
+        serde_json::json!({
+            "ok": true,
+            "running": running,
+            "id": id,
+            "pid": pid,
+        })
+        .to_string()
     })
 }
 

@@ -591,8 +591,37 @@ fn sanitize_fork_id(raw: &str) -> String {
     }
 }
 
-fn apply_proxy_env(command: &mut Command, proxy: &ProxyConfig) {
-    if !proxy.apply_to_game {
+/// Локальный хост (localhost/127.0.0.0/8/::1) — как `Compatibility.IsLoopback` у WizardLauncher.
+/// Прокси и UDP-релей к нему не применяются: удалённый SOCKS-сервер до вашего 127.0.0.1 не дотянется.
+pub fn is_loopback_address(address: &str) -> bool {
+    let trimmed = address.trim();
+    let authority = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    // IPv6 не делим по ':' вслепую: порт идёт за ']', а голый адрес содержит "::".
+    let host = if authority.contains('[') || authority.contains("::") {
+        authority
+            .trim_start_matches('[')
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    } else {
+        authority
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    host == "localhost" || host == "::1" || host.starts_with("127.")
+}
+
+fn apply_proxy_env(command: &mut Command, proxy: &ProxyConfig, loopback: bool) {
+    if !proxy.apply_to_game || loopback {
         return;
     }
     if let Some(url) = crate::socks::proxy_url(proxy) {
@@ -609,6 +638,12 @@ fn prepare_relay(proxy: &ProxyConfig, args: &mut [String], debug: bool) -> Optio
     }
     let index = args.iter().position(|value| value == "--connect-address")?;
     let address = args.get(index + 1)?.clone();
+    if is_loopback_address(&address) {
+        if debug {
+            println!("[ILLUSIO-PS] локальный адрес {address} — UDP-релей не нужен");
+        }
+        return None;
+    }
     let (host, port) = parse_udp_address(&address)?;
     match prepare_udp_relay(proxy, &host, port) {
         Ok(relay) => {
@@ -679,6 +714,12 @@ pub fn launch(spec: &LaunchSpec) -> Result<u32, String> {
         return Err(format!("клиент не найден: {}", path.display()));
     }
     let mut args = build_args(spec);
+    let loopback = is_loopback_address(&spec.connect_address)
+        || is_loopback_address(&spec.server_url)
+        || is_loopback_address(&derive_connect_address(
+            &spec.server_url,
+            &spec.connect_address,
+        ));
     let relay = prepare_relay(&proxy, &mut args, spec.ps_debug);
     let mut command = Command::new(&path);
     command.args(&args);
@@ -686,7 +727,7 @@ pub fn launch(spec: &LaunchSpec) -> Result<u32, String> {
     for (key, value) in build_env(spec) {
         command.env(key, value);
     }
-    apply_proxy_env(&mut command, &proxy);
+    apply_proxy_env(&mut command, &proxy, loopback);
     let child = command
         .spawn()
         .map_err(|error| format!("не удалось запустить клиент: {error}"))?;
@@ -719,6 +760,12 @@ fn launch_loader(spec: &LaunchSpec, proxy: &ProxyConfig) -> Result<u32, String> 
         return Err("у сборки движка нет подписи".into());
     }
     let mut args = build_args(spec);
+    let loopback = is_loopback_address(&spec.connect_address)
+        || is_loopback_address(&spec.server_url)
+        || is_loopback_address(&derive_connect_address(
+            &spec.server_url,
+            &spec.connect_address,
+        ));
     let relay = prepare_relay(proxy, &mut args, spec.ps_debug);
     let mut command = Command::new(&loader);
     command.arg(&engine_zip).arg(sig).arg(&pubkey).args(&args);
@@ -730,7 +777,7 @@ fn launch_loader(spec: &LaunchSpec, proxy: &ProxyConfig) -> Result<u32, String> 
     for (key, value) in build_env(spec) {
         command.env(key, value);
     }
-    apply_proxy_env(&mut command, proxy);
+    apply_proxy_env(&mut command, proxy, loopback);
     let child = command
         .spawn()
         .map_err(|error| format!("не удалось запустить клиент: {error}"))?;
@@ -1173,5 +1220,31 @@ mod tests {
         spec.mode = "acz".into();
         spec.loader_dir = "/nonexistent/loader".into();
         assert!(launch(&spec).is_err());
+    }
+
+    #[test]
+    fn detects_loopback_addresses() {
+        for value in [
+            "localhost",
+            "127.0.0.1",
+            "udp://127.0.0.1:1212",
+            "udp://localhost:1212",
+            "udp://[::1]:1212",
+            "::1",
+            "127.10.20.30",
+            "ss14://localhost",
+            "  udp://127.0.0.1:1212  ",
+        ] {
+            assert!(is_loopback_address(value), "ожидали loopback: {value}");
+        }
+        for value in [
+            "ss14://game.example.com",
+            "udp://10.0.0.5:1212",
+            "example.com",
+            "",
+            "udp://[fe80::1]:1212",
+        ] {
+            assert!(!is_loopback_address(value), "ожидали не-loopback: {value}");
+        }
     }
 }
