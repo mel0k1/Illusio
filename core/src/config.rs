@@ -236,8 +236,6 @@ fn default_language() -> String {
     "ru".to_string()
 }
 
-/// Зеркало wizden-хаба в настройках по умолчанию: свежая конфигурация сразу видит
-/// его в разделе «Хабы». Пустой список в существующей конфигурации не трогаем.
 fn default_hubs() -> Vec<String> {
     vec![crate::hub::MIRROR_HUB_URL.to_string()]
 }

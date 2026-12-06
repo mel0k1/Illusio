@@ -10,7 +10,7 @@ use std::time::Duration;
 const MANIFEST_HEADER: &str = "Robust Content Manifest 1";
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_PROTOCOL: i32 = 1;
-pub const MAX_BLOB_SIZE: i64 = 1024 * 1024 * 1024; // 1 ГиБ
+pub const MAX_BLOB_SIZE: i64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ManifestEntry {

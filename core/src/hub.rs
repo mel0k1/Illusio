@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 pub const DEFAULT_HUB_URL: &str = "https://hub.spacestation14.com/";
 pub const FALLBACK_HUB_URL: &str = "https://hub.fallback.spacestation14.com/";
-/// Зеркало wizden-хаба на CDN, как `DefaultHubUrls` у Marseyloader. Запасной хаб
-/// из ряда сетей не резолвится, зеркало — единственный всегда доступный запасной URL.
 pub const MIRROR_HUB_URL: &str = "https://cdn.spacestationmultiverse.com/wizden-hub-mirror/";
 pub const DEFAULT_SERVER_PORT: u16 = 1212;
 
@@ -261,8 +259,6 @@ pub fn hub_url(value: &str) -> String {
     }
 }
 
-/// Задержка между стартами попыток по разным URL — как `UrlFallbackSet.AttemptDelay`
-/// у официального лаунчера.
 const HUB_ATTEMPT_DELAY: Duration = Duration::from_secs(3);
 
 fn hub_stats() -> &'static Mutex<HashMap<String, u64>> {
@@ -284,8 +280,6 @@ fn record_hub_success(url: &str) {
     }
 }
 
-/// Базовый список кандидатов основного хаба: основной, зеркало на CDN, запасной.
-/// Зеркало перед запасным: запасной из ряда сетей не резолвится.
 fn default_hub_candidates() -> Vec<String> {
     vec![
         DEFAULT_HUB_URL.to_string(),
@@ -294,9 +288,6 @@ fn default_hub_candidates() -> Vec<String> {
     ]
 }
 
-/// Кандидаты URL для запроса хаба: у основного хаба есть зеркало на CDN и запасной,
-/// у пользовательских — только сам адрес. Первым стартует URL с наибольшим числом
-/// успешных запросов, как `GetMostSuccessfulUrl` у официального лаунчера.
 fn hub_candidates(hub: &str) -> Vec<String> {
     let url = hub_url(hub);
     let mut candidates: Vec<String> = if url == DEFAULT_HUB_URL {
@@ -308,10 +299,6 @@ fn hub_candidates(hub: &str) -> Vec<String> {
     candidates
 }
 
-/// Гонка попыток по образцу `HappyEyeballsHttp.ParallelTask` официального лаунчера:
-/// кандидаты стартуют по очереди с задержкой `delay`, выигрывает первый успешный
-/// ответ, остальные попытки завершаются в фоне и их результат отбрасывается.
-/// Быстрый отказ кандидата ускоряет старт следующего, как в оригинале.
 fn race_candidates<T, F>(
     count: usize,
     delay: Duration,
@@ -373,15 +360,15 @@ where
     })
 }
 
-fn fetch_hub_servers(hub: &str) -> Result<Vec<HubServer>, String> {
+fn fetch_hub_servers(hub: &str) -> Result<(Vec<HubServer>, Vec<String>), String> {
     let candidates = Arc::new(hub_candidates(hub));
     let attempt_candidates = Arc::clone(&candidates);
     match race_candidates(candidates.len(), HUB_ATTEMPT_DELAY, move |index| {
         fetch_hub_at(&attempt_candidates[index])
     }) {
-        Ok((servers, index)) => {
+        Ok(((servers, notes), index)) => {
             record_hub_success(&candidates[index]);
-            Ok(servers)
+            Ok((servers, notes))
         }
         Err(failures) => Err(failures.join("; ")),
     }
@@ -414,17 +401,178 @@ fn fetch_once(
     parse_hub_body(&body)
 }
 
-fn fetch_hub_at(hub: &str) -> Result<Vec<HubServer>, String> {
+fn builtin_hub(url: &str) -> bool {
+    url == DEFAULT_HUB_URL || url == MIRROR_HUB_URL || url == FALLBACK_HUB_URL
+}
+
+const WRAPPER_BODY_LIMIT: usize = 512 * 1024;
+const WRAPPER_MAX_BASES: usize = 8;
+
+fn html_body(body: &str) -> bool {
+    let trimmed = body.trim_start();
+    let lowered = trimmed.to_ascii_lowercase();
+    trimmed.starts_with('<') || lowered.contains("<html")
+}
+
+fn snap_floor(text: &str, mut index: usize) -> usize {
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn snap_ceil(text: &str, mut index: usize) -> usize {
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
+fn scheme_to_http(url: &str) -> String {
+    if let Some(rest) = url.strip_prefix("ss14s://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = url.strip_prefix("ss14://") {
+        format!("http://{rest}")
+    } else {
+        url.to_string()
+    }
+}
+
+fn push_base(bases: &mut Vec<String>, value: &str) {
+    let url = value.trim().replace("&amp;", "&");
+    let url = scheme_to_http(&url);
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return;
+    }
+    let base = url.trim_end_matches('/');
+    let base = base.strip_suffix("/api/servers").unwrap_or(base);
+    let base = base.to_string();
+    if base.is_empty() || base.len() > 256 {
+        return;
+    }
+    if bases.contains(&base) || bases.len() >= WRAPPER_MAX_BASES {
+        return;
+    }
+    bases.push(base);
+}
+
+fn extract_hub_bases(body: &str) -> Vec<String> {
+    let mut bases: Vec<String> = Vec::new();
+    let limit = snap_floor(body, WRAPPER_BODY_LIMIT);
+    let limited = &body[..limit];
+    let lower = limited.to_ascii_lowercase();
+    let mut scan = 0usize;
+    while let Some(offset) = lower[scan..].find("api/servers") {
+        let anchor = scan + offset;
+        let window_start = snap_floor(limited, anchor.saturating_sub(512));
+        let window = &limited[window_start..anchor];
+        if let Some(cut) = window.rfind("://") {
+            let scheme_start = snap_floor(
+                limited,
+                window_start
+                    + window[..cut]
+                        .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+                        .map(|pos| pos + 1)
+                        .unwrap_or(0),
+            );
+            push_base(&mut bases, &limited[scheme_start..anchor]);
+        }
+        scan = snap_ceil(limited, anchor + "api/servers".len());
+    }
+    if let Some(meta) = lower.find("http-equiv=\"refresh\"") {
+        let tail_end = snap_ceil(&lower, meta + 400).min(lower.len());
+        let tail = &lower[meta..tail_end];
+        if let Some(url_at) = tail.find("url=") {
+            let rest = limited[meta + url_at + 4..].trim_start();
+            let rest = rest
+                .strip_prefix('"')
+                .or_else(|| rest.strip_prefix('\''))
+                .unwrap_or(rest);
+            let end = rest.find(['"', '\'', '>']).unwrap_or(rest.len());
+            push_base(&mut bases, &rest[..end]);
+        }
+    }
+    let mut scan = 0usize;
+    while bases.len() < WRAPPER_MAX_BASES {
+        let Some(offset) = lower[scan..].find("://") else {
+            break;
+        };
+        let cut = scan + offset;
+        let start = snap_floor(
+            limited,
+            limited[..cut]
+                .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+                .map(|pos| pos + 1)
+                .unwrap_or(0),
+        );
+        let end = lower[start..]
+            .find(['"', '\'', '<', '>', ' ', ')'])
+            .map(|pos| start + pos)
+            .unwrap_or(limited.len());
+        let url = &limited[start..end];
+        let host = url
+            .split_once("://")
+            .map(|(_, rest)| {
+                rest.split(['/', ':', '?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+            })
+            .unwrap_or_default();
+        if host.contains("hub") {
+            push_base(&mut bases, url);
+        }
+        if end <= scan {
+            break;
+        }
+        scan = end;
+    }
+    bases
+}
+
+fn resolve_wrapper(
+    client: &reqwest::blocking::Client,
+    page: &str,
+) -> Option<(String, Vec<HubServer>)> {
+    let response = client.get(page).send().ok()?;
+    let response = response.error_for_status().ok()?;
+    let body = response.text().ok()?;
+    if !html_body(&body) {
+        return None;
+    }
+    for base in extract_hub_bases(&body) {
+        if let Ok(servers) = fetch_once(client, &format!("{base}/api/servers")) {
+            return Some((format!("{base}/"), servers));
+        }
+    }
+    None
+}
+
+fn fetch_hub_at(hub: &str) -> Result<(Vec<HubServer>, Vec<String>), String> {
     let client = hub_client()?;
-    let endpoint = format!("{}api/servers", hub_url(hub));
-    fetch_once(&client, &endpoint)
+    let url = hub_url(hub);
+    let endpoint = format!("{url}api/servers");
+    match fetch_once(&client, &endpoint) {
+        Ok(servers) => Ok((servers, Vec::new())),
+        Err(error) => {
+            if builtin_hub(&url) {
+                return Err(error);
+            }
+            let Some((base, servers)) = resolve_wrapper(&client, &url) else {
+                return Err(error);
+            };
+            Ok((
+                servers,
+                vec![format!("«{url}» — страница-обёртка, хаб найден на {base}")],
+            ))
+        }
+    }
 }
 
 pub fn fetch_servers(hub: &str) -> Result<Vec<HubServer>, String> {
-    fetch_hub_servers(hub)
+    fetch_hub_servers(hub).map(|(servers, _)| servers)
 }
 
-/// TTL «свежести» кэша списка серверов: старше — в офлайн-режиме помечаем устаревшим.
 const SERVER_CACHE_STALE_AFTER_SECS: u64 = 12 * 60 * 60;
 
 fn server_cache_path() -> Option<std::path::PathBuf> {
@@ -486,8 +634,6 @@ fn offline_notice(saved_at: u64) -> String {
     }
 }
 
-/// Офлайн-режим: все хабы недоступны — показываем последний успешный список
-/// с пометкой возраста (как ServerListCache у официального лаунчера).
 fn offline_from_cache(warnings: Vec<String>) -> Result<(Vec<HubServer>, Vec<String>), String> {
     let cache = server_cache_path().and_then(|path| load_server_cache_at(&path));
     match cache {
@@ -500,8 +646,6 @@ fn offline_from_cache(warnings: Vec<String>) -> Result<(Vec<HubServer>, Vec<Stri
     }
 }
 
-/// Работы обновления списка серверов: основной хаб всегда первый, зеркало пропускается
-/// (оно уже кандидат основного хаба), пользовательские хабы без дублей.
 fn hub_jobs(hubs: &[String]) -> Vec<(String, String)> {
     let mut jobs: Vec<(String, String)> = vec![(DEFAULT_HUB_URL.to_string(), String::new())];
     for hub in hubs {
@@ -517,22 +661,24 @@ fn hub_jobs(hubs: &[String]) -> Vec<(String, String)> {
     jobs
 }
 
+type HubFetch = Result<(Vec<HubServer>, Vec<String>), String>;
+
 pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<String>), String> {
     let jobs = hub_jobs(hubs);
-    let results: Vec<Result<Vec<HubServer>, String>> = thread::scope(|scope| {
+    let results: Vec<HubFetch> = thread::scope(|scope| {
         let handles: Vec<_> = jobs
             .iter()
             .map(|(url, label)| {
                 let url = url.clone();
                 let label = label.clone();
                 scope.spawn(move || {
-                    fetch_hub_servers(&url).map(|mut servers| {
+                    fetch_hub_servers(&url).map(|(mut servers, notes)| {
                         for server in servers.iter_mut() {
                             if !label.is_empty() {
                                 server.hub = label.clone();
                             }
                         }
-                        servers
+                        (servers, notes)
                     })
                 })
             })
@@ -547,7 +693,8 @@ pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<Strin
     let mut warnings: Vec<String> = Vec::new();
     for result in results {
         match result {
-            Ok(servers) => {
+            Ok((servers, notes)) => {
+                warnings.extend(notes);
                 for server in servers {
                     let key = server.address.trim().to_ascii_lowercase();
                     if key.is_empty() || !seen.insert(key) {
@@ -915,6 +1062,71 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn builtin_hub_urls_recognized() {
+        assert!(builtin_hub(DEFAULT_HUB_URL));
+        assert!(builtin_hub(MIRROR_HUB_URL));
+        assert!(builtin_hub(FALLBACK_HUB_URL));
+        assert!(!builtin_hub("https://hub.example.com/"));
+    }
+
+    #[test]
+    fn html_body_detection() {
+        assert!(html_body("<!DOCTYPE html><html>"));
+        assert!(html_body("  <HTML><body>"));
+        assert!(html_body("<br/>"));
+        assert!(!html_body("[]"));
+        assert!(!html_body("{\"ok\":true}"));
+    }
+
+    #[test]
+    fn wrapper_schemes_convert_to_http() {
+        assert_eq!(
+            scheme_to_http("ss14s://hub.example/"),
+            "https://hub.example/"
+        );
+        assert_eq!(scheme_to_http("ss14://hub.example/"), "http://hub.example/");
+        assert_eq!(
+            scheme_to_http("https://hub.example/"),
+            "https://hub.example/"
+        );
+    }
+
+    #[test]
+    fn extracts_base_from_api_anchor() {
+        let page = r#"<html><body><script>fetch("https://hub.example.com/api/servers")</script></body></html>"#;
+        assert_eq!(extract_hub_bases(page), vec!["https://hub.example.com"]);
+        let page = r#"url: 'https://cdn.example.com/mirror/api/servers?limit=10'"#;
+        assert_eq!(
+            extract_hub_bases(page),
+            vec!["https://cdn.example.com/mirror"]
+        );
+        let page = "ss14s://hub.example.net/api/servers";
+        assert_eq!(extract_hub_bases(page), vec!["https://hub.example.net"]);
+    }
+
+    #[test]
+    fn extracts_base_from_meta_refresh() {
+        let page = r#"<html><head><meta http-equiv="refresh" content="0; url='https://hub.example.com/'"></head></html>"#;
+        assert_eq!(extract_hub_bases(page), vec!["https://hub.example.com"]);
+        let page = r#"<meta http-equiv="Refresh" content="0; url=https://hub.example.com/hub/">"#;
+        assert_eq!(extract_hub_bases(page), vec!["https://hub.example.com/hub"]);
+    }
+
+    #[test]
+    fn extracts_base_from_hub_host_link() {
+        let page = r#"<p>Добавьте хаб <a href="https://hub.example.com/">в лаунчер</a> или <a href="https://example.com/page">сайт</a></p>"#;
+        assert_eq!(extract_hub_bases(page), vec!["https://hub.example.com"]);
+    }
+
+    #[test]
+    fn caps_extracted_bases() {
+        let page: String = (0..12)
+            .map(|index| format!(r#"<a href="https://hub{index}.example.com/">x</a>"#))
+            .collect();
+        assert_eq!(extract_hub_bases(&page).len(), WRAPPER_MAX_BASES);
     }
 
     #[test]
