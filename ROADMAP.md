@@ -1,6 +1,6 @@
 # Illusio — роадмап
 
-Обновлено: после реализации параллельного фолбэка хабов (фаза 1, пункт 1).
+Обновлено: после реализации каталога совместимости и страницы «Совместимость» (фаза 2, пункты 3–4).
 
 ## Исправлено
 
@@ -37,8 +37,8 @@
 
 1. (готово) `LegacyInjector`-режим для DLL без маркера `IllusioMod` — `loader/LegacyMods.cs` по образцу `Wizard.Launcher.Core/LegacyInjector.cs`: поиск Harmony-патчей (`PatchAll` по всем типам с `[HarmonyPatch]`/`[HarmonyPatchAll]`), затем вызов статической точки входа (типы `Bootstrap`, `EntryPoint`, `Loader`, `Plugin`, методы `Attach`, `Load`, `Init`, `Initialize`, `Start`, `Main` без параметров — совместимо с модами MarseyLoader). В `ApplyModList` безмаркерные DLL больше не пропускаются: инжект → при провале и наличии Harmony-зависимости повтор в потоке после загрузки контента → иначе запись в лог. Сайдлоад через InitMod (`Subverters`) при ошибке InitMod тоже падает в legacy-инжект.
 2. (готово) Детект Harmony-зависимости: `LegacyMods.NeedsHarmony` — PE-ссылки на `0Harmony`/`HarmonyLib` или файл `0Harmony.dll`/`HarmonyLib.dll` рядом с DLL. Отдельная подгрузка 0Harmony не нужна: Lib.Harmony всегда в процессе лоадера. `scan-mods` классифицирует безмаркерные DLL (`legacy`, `game = !legacy`) — старые Marsey-моды попадают в раздел «DLL-патчи», настоящие game-client моды остаются в сайдлоаде; флаг `legacy` пробрасывается через `core/src/sys.rs` в UI (задел под страницу «Совместимость»).
-3. Game-client моды (аналог Marsey Subverse / CypherClient) — отдельный путь сайдлоада через `InitMod`, как у нас уже сделано для ModLoader; свести оба пути в один каталог совместимости.
-4. Страница «Совместимость» в настройках: список модов с пометкой режима загрузки (IllusioMod / legacy / sideload) и ошибок инжекта в лог.
+3. (готово) Каталог совместимости `config/compat` — единое место для старых модов: и legacy-Harmony (MarseyLoader), и game-client (CypherClient) принимаются одним каталогом, режим определяется автоматически. Скан поддерживает папки модов (каталог мода + зависимости): `core/src/sys.rs`: `scan_compat`, `core/src/lib.rs`: `illusio_scan_mods` объединяет mods и compat, FFI `illusio_compat_dir`. Зависимости резолвятся автоматически: лоадер ставит `AssemblyResolve`-обработчик по индексу DLL из `SS14_LOADER_SEARCH_DIRS` (mods + compat, до 3 уровней вложенности) — `loader/ModDeps.cs`. Сайдлоад-путь Subverters журналируется в ModLog (`subverter:`/`subverter failed:`), как и legacy — все три режима видны в журнале.
+4. (готово) Вкладка «Совместимость» в настройках: список DLL-модов с бейджем режима (IllusioMod / legacy / sideload), состояние включённости, подсказка режима и последняя ошибка инжекта из `logs/mods.log` по имени файла/сборки; блок последних ошибок журнала, кнопки «открыть каталог совместимости»/«открыть папку модов»/обновить и включение журнала модов на месте (`app/lib/ui/screens/settings_screen.dart`: `_CompatSection`, `_CompatTile`). Флаг `legacy` дотянут до UI (`app/lib/models/hub_server.dart`: `ModEntry.legacy`, `modeLabelKey`), каталог совместимости упомянут в карточке «Как это работает» на экране модов.
 
 ## Фаза 3 — экосистема модов (по образцу Marseyloader)
 
