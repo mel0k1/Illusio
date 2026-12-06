@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 pub const DEFAULT_HUB_URL: &str = "https://hub.spacestation14.com/";
 pub const FALLBACK_HUB_URL: &str = "https://hub.fallback.spacestation14.com/";
+/// Зеркало wizden-хаба на CDN, как `DefaultHubUrls` у Marseyloader. Запасной хаб
+/// из ряда сетей не резолвится, зеркало — единственный всегда доступный запасной URL.
+pub const MIRROR_HUB_URL: &str = "https://cdn.spacestationmultiverse.com/wizden-hub-mirror/";
 pub const DEFAULT_SERVER_PORT: u16 = 1212;
 
 fn normalize_tag(tag: &str) -> String {
@@ -281,13 +284,23 @@ fn record_hub_success(url: &str) {
     }
 }
 
-/// Кандидаты URL для запроса хаба: у основного хаба есть запасной, у пользовательских —
-/// только сам адрес. Первым стартует URL с наибольшим числом успешных запросов,
-/// как `GetMostSuccessfulUrl` у официального лаунчера.
+/// Базовый список кандидатов основного хаба: основной, зеркало на CDN, запасной.
+/// Зеркало перед запасным: запасной из ряда сетей не резолвится.
+fn default_hub_candidates() -> Vec<String> {
+    vec![
+        DEFAULT_HUB_URL.to_string(),
+        MIRROR_HUB_URL.to_string(),
+        FALLBACK_HUB_URL.to_string(),
+    ]
+}
+
+/// Кандидаты URL для запроса хаба: у основного хаба есть зеркало на CDN и запасной,
+/// у пользовательских — только сам адрес. Первым стартует URL с наибольшим числом
+/// успешных запросов, как `GetMostSuccessfulUrl` у официального лаунчера.
 fn hub_candidates(hub: &str) -> Vec<String> {
     let url = hub_url(hub);
     let mut candidates: Vec<String> = if url == DEFAULT_HUB_URL {
-        vec![DEFAULT_HUB_URL.to_string(), FALLBACK_HUB_URL.to_string()]
+        default_hub_candidates()
     } else {
         vec![url]
     };
@@ -487,15 +500,25 @@ fn offline_from_cache(warnings: Vec<String>) -> Result<(Vec<HubServer>, Vec<Stri
     }
 }
 
-pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<String>), String> {
+/// Работы обновления списка серверов: основной хаб всегда первый, зеркало пропускается
+/// (оно уже кандидат основного хаба), пользовательские хабы без дублей.
+fn hub_jobs(hubs: &[String]) -> Vec<(String, String)> {
     let mut jobs: Vec<(String, String)> = vec![(DEFAULT_HUB_URL.to_string(), String::new())];
     for hub in hubs {
         let url = hub_url(hub);
-        if url == DEFAULT_HUB_URL || jobs.iter().any(|(existing, _)| *existing == url) {
+        if url == DEFAULT_HUB_URL || url == MIRROR_HUB_URL {
+            continue;
+        }
+        if jobs.iter().any(|(existing, _)| *existing == url) {
             continue;
         }
         jobs.push((url.clone(), url));
     }
+    jobs
+}
+
+pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<String>), String> {
+    let jobs = hub_jobs(hubs);
     let results: Vec<Result<Vec<HubServer>, String>> = thread::scope(|scope| {
         let handles: Vec<_> = jobs
             .iter()
@@ -852,10 +875,46 @@ mod tests {
         let candidates = hub_candidates("");
         assert_eq!(
             candidates,
-            vec![FALLBACK_HUB_URL.to_string(), DEFAULT_HUB_URL.to_string()]
+            vec![
+                FALLBACK_HUB_URL.to_string(),
+                DEFAULT_HUB_URL.to_string(),
+                MIRROR_HUB_URL.to_string()
+            ]
         );
         let candidates = hub_candidates("https://hub.example.com");
         assert_eq!(candidates, vec!["https://hub.example.com/".to_string()]);
+    }
+
+    #[test]
+    fn default_hub_races_mirror_before_fallback() {
+        assert_eq!(
+            default_hub_candidates(),
+            vec![
+                DEFAULT_HUB_URL.to_string(),
+                MIRROR_HUB_URL.to_string(),
+                FALLBACK_HUB_URL.to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn hub_jobs_skip_default_mirror_and_duplicates() {
+        let jobs = hub_jobs(&[
+            MIRROR_HUB_URL.to_string(),
+            "https://hub.example.com/".to_string(),
+            "https://hub.example.com".to_string(),
+            DEFAULT_HUB_URL.to_string(),
+        ]);
+        assert_eq!(
+            jobs,
+            vec![
+                (DEFAULT_HUB_URL.to_string(), String::new()),
+                (
+                    "https://hub.example.com/".to_string(),
+                    "https://hub.example.com/".to_string()
+                ),
+            ]
+        );
     }
 
     #[test]

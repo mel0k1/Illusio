@@ -66,7 +66,7 @@ pub struct Config {
     pub vsync: bool,
     #[serde(default)]
     pub mods_enabled: Vec<String>,
-    #[serde(default)]
+    #[serde(default = "default_hubs")]
     pub hubs: Vec<String>,
     #[serde(default)]
     pub guest_username: String,
@@ -234,6 +234,12 @@ fn default_engine_keep() -> i64 {
 
 fn default_language() -> String {
     "ru".to_string()
+}
+
+/// Зеркало wizden-хаба в настройках по умолчанию: свежая конфигурация сразу видит
+/// его в разделе «Хабы». Пустой список в существующей конфигурации не трогаем.
+fn default_hubs() -> Vec<String> {
+    vec![crate::hub::MIRROR_HUB_URL.to_string()]
 }
 
 #[derive(Debug, Clone, Default)]
@@ -503,7 +509,7 @@ mod tests {
         let parsed: Config = serde_json::from_str(raw).unwrap();
         assert_eq!(parsed.install_dir, "/opt/ss14");
         assert_eq!(parsed.favorites[0].raised, 0);
-        assert!(parsed.hubs.is_empty());
+        assert_eq!(parsed.hubs, vec![crate::hub::MIRROR_HUB_URL.to_string()]);
         assert!(!parsed.client_logs);
         assert_eq!(parsed.language, "ru");
         assert!(!parsed.proxy_enabled);
@@ -511,6 +517,8 @@ mod tests {
         assert!(parsed.subverter_enabled.is_empty());
         assert!(parsed.res_packs_enabled.is_empty());
         assert!(!parsed.dump_resources);
+        let empty_hubs: Config = serde_json::from_str(r#"{"hubs":[]}"#).unwrap();
+        assert!(empty_hubs.hubs.is_empty());
     }
 
     #[test]
