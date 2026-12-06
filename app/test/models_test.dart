@@ -93,6 +93,35 @@ void main() {
     expect(ModEntry.fromMap(null).fileName, isEmpty);
   });
 
+  test('mod entry resolves load mode', () {
+    final marked = ModEntry.fromMap({
+      'file_name': 'cool.dll',
+      'path': '/data/mods/cool.dll',
+      'kind': 'dll',
+    });
+    expect(marked.modeLabelKey, 'illusioMod');
+    expect(marked.hasMarker, isTrue);
+
+    final legacy = ModEntry.fromMap({
+      'file_name': 'marsey.dll',
+      'path': '/data/compat/marsey.dll',
+      'kind': 'dll',
+      'legacy': true,
+    });
+    expect(legacy.modeLabelKey, 'legacy');
+    expect(legacy.isLegacy, isTrue);
+    expect(legacy.isGameMod, isFalse);
+
+    final game = ModEntry.fromMap({
+      'file_name': 'cypher.dll',
+      'path': '/data/compat/cypher/cypher.dll',
+      'kind': 'dll',
+      'game': true,
+    });
+    expect(game.modeLabelKey, 'sideload');
+    expect(game.isGameMod, isTrue);
+  });
+
   test('server tags infer from name', () {
     final server = HubServer.fromMap({
       'address': 'ss14://example.com',

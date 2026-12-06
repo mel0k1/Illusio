@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../ffi/bindings.dart';
 import '../../l10n/strings.dart';
+import '../../models/hub_server.dart';
 import '../../models/proxy_profile.dart';
 import '../../state/app_controller.dart';
 import '../../version.dart';
@@ -31,7 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   final TextEditingController _rpcFakeName = TextEditingController();
   final TextEditingController _hex = TextEditingController();
   final TextEditingController _adminGuid = TextEditingController();
-  late final TabController _tabs = TabController(length: 5, vsync: this);
+  late final TabController _tabs = TabController(length: 6, vsync: this);
   bool _proxyBusy = false;
   String _proxyResult = '';
   Color _proxyResultColor = Colors.transparent;
@@ -504,6 +505,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     tabs: [
                       Tab(text: s.appearance),
                       Tab(text: s.gameSection),
+                      Tab(text: s.compatSection),
                       Tab(text: s.tabNetwork),
                       Tab(text: s.accountSection),
                       Tab(text: s.tabSystem),
@@ -518,6 +520,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                 children: [
                   _lookTab(controller, s, pad),
                   _gameTab(controller, s, pad),
+                  _CompatSection(
+                    controller: controller,
+                    pad: pad,
+                    visible: _tabs.index == 2,
+                  ),
                   _networkTab(controller, s, pad),
                   _accountTab(controller, s, pad),
                   _systemTab(controller, s, pad),
@@ -2108,6 +2115,422 @@ class _SettingsScreenState extends State<SettingsScreen>
       color: scheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: scheme.outlineVariant),
+    );
+  }
+}
+
+class _CompatSection extends StatefulWidget {
+  const _CompatSection({
+    required this.controller,
+    required this.pad,
+    required this.visible,
+  });
+
+  final AppController controller;
+  final double pad;
+  final bool visible;
+
+  @override
+  State<_CompatSection> createState() => _CompatSectionState();
+}
+
+class _CompatSectionState extends State<_CompatSection> {
+  static const _errorMarkers = [
+    'не применился',
+    'entry error',
+    'failed:',
+    'skipped:',
+    'ошибка',
+  ];
+
+  List<String> _logLines = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _sync(widget.visible);
+  }
+
+  @override
+  void didUpdateWidget(_CompatSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync(widget.visible);
+  }
+
+  void _sync(bool visible) {
+    if (!visible) {
+      return;
+    }
+    _readLog();
+    if (widget.controller.mods.isEmpty) {
+      widget.controller.loadMods();
+    }
+  }
+
+  Future<void> _readLog() async {
+    final controller = widget.controller;
+    if (controller.logsPath.isEmpty || !controller.modLogs) {
+      if (mounted) {
+        setState(() => _logLines = const []);
+      }
+      return;
+    }
+
+    final separator = Platform.isWindows ? '\\' : '/';
+    final path = controller.logsPath + separator + 'mods.log';
+    try {
+      final text = await Isolate.run(() => File(path).readAsStringSync());
+      if (mounted) {
+        setState(() {
+          _logLines = text
+              .split('\n')
+              .map((line) => line.trim())
+              .where((line) => line.isNotEmpty)
+              .toList();
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _logLines = const []);
+      }
+    }
+  }
+
+  Future<void> _refresh() async {
+    await widget.controller.loadMods();
+    await _readLog();
+  }
+
+  bool _enabled(AppController controller, ModEntry mod) {
+    return mod.isGameMod
+        ? controller.subverterEnabled.contains(mod.path)
+        : controller.dllModsEnabled.contains(mod.path);
+  }
+
+  String? _lastErrorFor(ModEntry mod) {
+    final fileName = mod.fileName.toLowerCase();
+    final keys = <String>[
+      fileName,
+      if (fileName.endsWith('.dll')) fileName.substring(0, fileName.length - 4),
+      if (mod.name.isNotEmpty) mod.name.toLowerCase(),
+    ];
+    String? last;
+    for (final line in _logLines) {
+      final lower = line.toLowerCase();
+      if (!keys.any(lower.contains)) {
+        continue;
+      }
+      last = line;
+    }
+    if (last == null || !_isErrorLine(last)) {
+      return null;
+    }
+    final gap = last.indexOf(' ');
+    return gap > 0 && gap < 40 ? last.substring(gap + 1) : last;
+  }
+
+  bool _isErrorLine(String line) {
+    final lower = line.toLowerCase();
+    return _errorMarkers.any(lower.contains);
+  }
+
+  List<String> _recentErrors() {
+    final errors = _logLines.where(_isErrorLine).toList();
+    return errors.length > 8 ? errors.sublist(errors.length - 8) : errors;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final controller = widget.controller;
+        final s = S.of(context);
+        final dlls = controller.mods.where((mod) => mod.isDll).toList();
+        final errors = _recentErrors();
+        return ListView(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, widget.pad),
+          children: [
+            _SectionLabel(s.compatSection),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: _card(context),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s.compatIntro,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (controller.compatPath.isNotEmpty)
+                    SelectableText(
+                      controller.compatPath,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: controller.compatPath.isEmpty
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                await controller.openCompatDir();
+                                messenger
+                                    .showSnackBar(illusioSnackBar(s.folderOpened));
+                              },
+                        icon: const Icon(Icons.folder_open, size: 20),
+                        label: Text(s.compatOpenCompat),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: controller.modsPath.isEmpty
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                await controller.openModsDir();
+                                messenger
+                                    .showSnackBar(illusioSnackBar(s.folderOpened));
+                              },
+                        icon: const Icon(Icons.folder_open, size: 20),
+                        label: Text(s.openFolder),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _refresh,
+                        icon: const Icon(Icons.refresh, size: 20),
+                        label: Text(s.refresh),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            if (!controller.modLogs) ...[
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: _card(context),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.compatLogDisabled,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.tonal(
+                      onPressed: () => controller.setModLogs(true),
+                      child: Text(s.compatLogEnable),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+            if (dlls.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(32),
+                decoration: _card(context),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.auto_fix_high_outlined,
+                      size: 44,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      s.compatNoMods,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              )
+            else
+              for (final mod in dlls) ...[
+                _CompatTile(
+                  mod: mod,
+                  enabled: _enabled(controller, mod),
+                  error: _lastErrorFor(mod),
+                ),
+                const SizedBox(height: 10),
+              ],
+            if (controller.modLogs) ...[
+              const SizedBox(height: 10),
+              _SectionLabel(s.compatLogTitle),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: _card(context),
+                width: double.infinity,
+                child: errors.isEmpty
+                    ? Text(
+                        s.compatNoErrors,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final error in errors)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: SelectableText(
+                                error,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: scheme.error,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  BoxDecoration _card(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return BoxDecoration(
+      color: scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: scheme.outlineVariant),
+    );
+  }
+}
+
+class _CompatTile extends StatelessWidget {
+  const _CompatTile({
+    required this.mod,
+    required this.enabled,
+    required this.error,
+  });
+
+  final ModEntry mod;
+  final bool enabled;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final s = S.of(context);
+    final (badgeLabel, badgeColor, badgeText, hint) = switch (mod.modeLabelKey) {
+      'legacy' => (
+        s.compatModeLegacy,
+        scheme.secondaryContainer,
+        scheme.onSecondaryContainer,
+        s.compatModeHintLegacy,
+      ),
+      'sideload' => (
+        s.compatModeSideload,
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+        s.compatModeHintSideload,
+      ),
+      _ => (
+        s.compatModeIllusioMod,
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+        s.compatModeHintIllusioMod,
+      ),
+    };
+    final subtitle = <String?>[
+      hint,
+      if (mod.version.isNotEmpty) 'v${mod.version}',
+      mod.sizeLabel(s),
+      enabled ? s.modEnabled : s.modDisabled,
+    ]
+        .where((value) => value != null && value.isNotEmpty)
+        .join(' · ');
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: error != null ? scheme.error : scheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(
+              switch (mod.modeLabelKey) {
+                'legacy' => Icons.build_circle_outlined,
+                'sideload' => Icons.sports_esports_outlined,
+                _ => Icons.memory_outlined,
+              },
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  mod.name.isEmpty ? mod.fileName : mod.name,
+                  style: theme.textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                if (error != null)
+                  Text(
+                    '${s.compatErrorPrefix}: $error',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: badgeColor,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              badgeLabel,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: badgeText,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

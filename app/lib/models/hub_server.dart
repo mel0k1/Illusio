@@ -161,6 +161,7 @@ class ModEntry {
     required this.description,
     required this.version,
     this.game = false,
+    this.legacy = false,
     this.preload = false,
   });
 
@@ -172,11 +173,26 @@ class ModEntry {
   final String description;
   final String version;
   final bool game;
+  final bool legacy;
   final bool preload;
 
   bool get isDll => kind == 'dll';
 
   bool get isGameMod => isDll && game;
+
+  bool get isLegacy => isDll && legacy;
+
+  bool get hasMarker => isDll && !game && !legacy;
+
+  String get modeLabelKey {
+    if (isGameMod) {
+      return 'sideload';
+    }
+    if (isLegacy) {
+      return 'legacy';
+    }
+    return 'illusioMod';
+  }
 
   static ModEntry fromMap(Object? raw) {
     if (raw is! Map) {
@@ -199,6 +215,7 @@ class ModEntry {
       description: raw['description']?.toString() ?? '',
       version: raw['version']?.toString() ?? '',
       game: raw['game'] == true,
+      legacy: raw['legacy'] == true,
       preload: raw['preload'] == true,
     );
   }

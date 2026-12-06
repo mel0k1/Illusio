@@ -510,6 +510,9 @@ class S {
   String get subverterHowText => ru
       ? 'Игровые моды без класса IllusioMod подгружаются через ModLoader движка — как моды самого сервера. Они видят игровые системы и не нуждаются в Harmony.'
       : 'Game mods without an IllusioMod class are sideloaded through the engine ModLoader — just like server-side mods. They see game systems and do not need Harmony.';
+  String get compatHowText => ru
+      ? 'Старые моды можно держать в каталоге совместимости (вкладка «Совместимость» в настройках): файлы или папки с зависимостями, режим загрузки определится сам.'
+      : 'Old mods can live in the compatibility directory (the Compatibility tab in settings): files or folders with dependencies, the load mode is detected automatically.';
   String get respackHowText => ru
       ? 'Ресурс-паки — папки с meta.json (поля Name, Description, Target) и файлами, повторяющими пути контента: /Textures, /Audio и так далее. Включённые файлы подменяют оригиналы по путям.'
       : 'Resource packs are folders with a meta.json (Name, Description, Target fields) and files mirroring content paths: /Textures, /Audio and so on. Enabled files replace the originals by path.';
@@ -555,6 +558,40 @@ class S {
       : 'Dumping is off — enable it before connecting to a server';
   String get openDumps => ru ? 'Открыть dumps' : 'Open dumps';
   String get openResPacks => ru ? 'Открыть respacks' : 'Open respacks';
+
+  String get compatSection => ru ? 'Совместимость' : 'Compatibility';
+  String get compatIntro => ru
+      ? 'Каталог совместимости — единое место для старых модов: DLL без маркера IllusioMod, Harmony-патчи из MarseyLoader и игровые моды вроде CypherClient. Папка мода тоже подходит — зависимости подтянутся сами. Режим загрузки определяется автоматически.'
+      : 'The compatibility directory is a single place for old mods: DLLs without an IllusioMod marker, MarseyLoader Harmony patches and game mods like CypherClient. A mod folder works too — dependencies are resolved automatically. The load mode is detected automatically.';
+  String get compatModeIllusioMod => ru ? 'IllusioMod' : 'IllusioMod';
+  String get compatModeLegacy => ru ? 'legacy' : 'legacy';
+  String get compatModeSideload => ru ? 'sideload' : 'sideload';
+  String get compatModeHintIllusioMod => ru
+      ? 'маркер IllusioMod, Harmony-патч при запуске'
+      : 'IllusioMod marker, Harmony patch at launch';
+  String get compatModeHintLegacy => ru
+      ? 'без маркера — Harmony PatchAll или статическая точка входа'
+      : 'no marker — Harmony PatchAll or a static entry point';
+  String get compatModeHintSideload => ru
+      ? 'игровой мод — сайдлоад через ModLoader движка'
+      : 'game mod — sideloaded through the engine ModLoader';
+  String get compatNoMods => ru
+      ? 'DLL-модов не найдено. Положите файл или папку мода в каталог совместимости или каталог модов и обновите.'
+      : 'No DLL mods found. Drop a mod file or folder into the compatibility directory or the mods directory and refresh.';
+  String get compatOpenCompat => ru
+      ? 'Открыть каталог совместимости'
+      : 'Open compatibility directory';
+  String get compatLogDisabled => ru
+      ? 'Журнал модов выключен — включите его, чтобы видеть ошибки инжекта здесь'
+      : 'Mod logging is off — enable it to see inject errors here';
+  String get compatLogEnable => ru ? 'Включить журнал' : 'Enable logging';
+  String get compatLogTitle => ru
+      ? 'Последние события журнала'
+      : 'Recent log events';
+  String get compatNoErrors => ru
+      ? 'Ошибок инжекта в журнале нет'
+      : 'No inject errors in the log';
+  String get compatErrorPrefix => ru ? 'ошибка' : 'error';
 
   String get loginTitle => ru ? 'Вход в аккаунт SS14' : 'SS14 account sign-in';
   String get loginHint => ru

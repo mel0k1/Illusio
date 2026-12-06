@@ -295,6 +295,13 @@ class _HowItWorksCardState extends State<_HowItWorksCard> {
                   ),
                   const SizedBox(height: 8),
                   Text(
+                    s.compatHowText,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
                     s.respackHowText,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
