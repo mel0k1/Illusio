@@ -49,6 +49,8 @@ pub struct Config {
     #[serde(default)]
     pub last_server: String,
     #[serde(default)]
+    pub recent_servers: Vec<String>,
+    #[serde(default)]
     pub login: Option<LoginInfo>,
     #[serde(default)]
     pub favorites: Vec<FavoriteEntry>,

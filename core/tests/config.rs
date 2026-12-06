@@ -11,6 +11,7 @@ fn config_roundtrip() {
         install_dir: "/opt/ss14".into(),
         launch_args: vec!["--profile".into(), "server".into()],
         last_server: "example.com".into(),
+        recent_servers: vec!["ss14://wormix14.site".into()],
         login: None,
         favorites: vec![FavoriteEntry {
             name: "Wormix".into(),
@@ -99,6 +100,10 @@ fn config_roundtrip() {
     assert_eq!(loaded.install_dir, "/opt/ss14");
     assert_eq!(loaded.launch_args.len(), 2);
     assert_eq!(loaded.last_server, "example.com");
+    assert_eq!(
+        loaded.recent_servers,
+        vec!["ss14://wormix14.site".to_string()]
+    );
     assert_eq!(loaded.favorites.len(), 1);
     assert_eq!(loaded.favorites[0].url, "ss14://wormix14.site");
     assert_eq!(loaded.favorites[0].raised, 7);

@@ -103,6 +103,7 @@ class AppController extends ChangeNotifier {
   List<String> filterHubs = [];
   String catalogUrl = '';
   List<String> dllOrder = [];
+  List<String> recentServers = [];
   bool updatePrerelease = false;
   bool cardMap = true;
   bool cardPreset = true;
@@ -329,6 +330,9 @@ class AppController extends ChangeNotifier {
           .toList();
       catalogUrl = config['catalog_url']?.toString() ?? '';
       dllOrder = ((config['dll_order'] as List?) ?? const [])
+          .map((value) => value.toString())
+          .toList();
+      recentServers = ((config['recent_servers'] as List?) ?? const [])
           .map((value) => value.toString())
           .toList();
       updatePrerelease = config['update_prerelease'] == true;
@@ -670,6 +674,7 @@ class AppController extends ChangeNotifier {
       'avatar_path': avatarPath,
       'launch_args': launchArgs,
       'last_server': selectedServer?.url ?? '',
+      'recent_servers': recentServers,
       'login': login?.toJson(),
       'favorites': favorites.map((value) => value.toJson()).toList(),
       'accounts': accounts.map((value) => value.toJson()).toList(),
@@ -864,7 +869,7 @@ class AppController extends ChangeNotifier {
     }
     _prefetchRunning = true;
     try {
-      for (final server in List<GameServer>.from(sortedFavorites)) {
+      for (final server in _prioritizeByRecency(sortedFavorites)) {
         if (!prefetchFavorites || connecting || downloadState.running) {
           break;
         }
@@ -2355,9 +2360,43 @@ class AppController extends ChangeNotifier {
       return result;
     }
     selectedServer = server;
+    _noteLaunchedServer(server?.url ?? '');
     _watchLaunch();
     await saveConfig();
     return result;
+  }
+
+  /// Последние запущенные — первые в списке (для приоритета prefetch).
+  void _noteLaunchedServer(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    recentServers.remove(trimmed);
+    recentServers.insert(0, trimmed);
+    if (recentServers.length > 10) {
+      recentServers.removeRange(10, recentServers.length);
+    }
+  }
+
+  /// Очередь prefetch: последние запущенные — первыми, остальные в обычном порядке.
+  List<GameServer> _prioritizeByRecency(List<GameServer> favorites) {
+    final queue = List<GameServer>.from(favorites);
+    if (recentServers.isEmpty) {
+      return queue;
+    }
+    final order = List<String>.from(recentServers);
+    int rank(GameServer server) {
+      final index = order.indexOf(server.url);
+      if (index >= 0) {
+        return index;
+      }
+      final fallback = queue.indexOf(server);
+      return order.length + (fallback < 0 ? 0 : fallback);
+    }
+
+    queue.sort((left, right) => rank(left).compareTo(rank(right)));
+    return queue;
   }
 
   Future<Map<String, dynamic>> launchGuardContinue() async {
