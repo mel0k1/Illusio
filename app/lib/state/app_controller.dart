@@ -374,6 +374,7 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
     await _loadAuxDirs();
+    await syncAvatarToProfile();
     _startTimers();
     if (!noAutologin) {
       _refreshSession();
@@ -760,6 +761,88 @@ class AppController extends ChangeNotifier {
     return File(avatarPath).existsSync() ? avatarPath : null;
   }
 
+  /// Аватарка привязана к одному профилю: файл `avatars/<ключ>.<ext>`,
+  /// ключ — имя активного аккаунта или гостя.
+  String get _profileKey {
+    final login = login?.username.trim();
+    if (login != null && login.isNotEmpty) {
+      return _sanitizeAvatarKey(login);
+    }
+    final guest = guestUsername.trim();
+    if (guest.isNotEmpty) {
+      return _sanitizeAvatarKey(guest);
+    }
+    return 'default';
+  }
+
+  String _sanitizeAvatarKey(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final capped = cleaned.length > 48 ? cleaned.substring(0, 48) : cleaned;
+    return capped.isEmpty || capped == '.' || capped == '..'
+        ? 'default'
+        : capped;
+  }
+
+  Future<String> _avatarsDir() async {
+    final configDir = await configDirPath();
+    if (configDir.isEmpty) {
+      return '';
+    }
+    final separator = Platform.isWindows ? '\\' : '/';
+    final dir = '$configDir${separator}avatars';
+    final directory = Directory(dir);
+    if (!directory.existsSync()) {
+      try {
+        directory.createSync(recursive: true);
+      } catch (_) {
+        return '';
+      }
+    }
+    return dir;
+  }
+
+  /// Подменяет аватарку под активный профиль: чужие картинки не показываем.
+  /// Старую общую `avatar.<ext>` при первом заходе переносим текущему профилю.
+  Future<void> syncAvatarToProfile() async {
+    final dir = await _avatarsDir();
+    if (dir.isEmpty) {
+      return;
+    }
+    final separator = Platform.isWindows ? '\\' : '/';
+    const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+    String? found;
+    for (final extension in extensions) {
+      final candidate = '$dir$separator${_profileKey}.$extension';
+      if (File(candidate).existsSync()) {
+        found = candidate;
+        break;
+      }
+    }
+    if (found == null) {
+      final configDir = await configDirPath();
+      if (configDir.isNotEmpty) {
+        for (final extension in extensions) {
+          final legacy = '$configDir${separator}avatar.$extension';
+          if (File(legacy).existsSync()) {
+            final migrated = '$dir$separator${_profileKey}.$extension';
+            try {
+              await File(legacy).copy(migrated);
+              found = migrated;
+            } catch (_) {}
+            break;
+          }
+        }
+      }
+    }
+    final next = found ?? '';
+    if (next == avatarPath) {
+      return;
+    }
+    avatarPath = next;
+    notifyListeners();
+    saveConfig();
+  }
+
   Future<AvatarPick> chooseAvatar() async {
     const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
     final type = XTypeGroup(label: s.avatarImage, extensions: extensions);
@@ -772,17 +855,16 @@ class AppController extends ChangeNotifier {
     if (!extensions.contains(extension)) {
       return AvatarPick.invalid;
     }
-    final configDir = await configDirPath();
-    if (configDir.isEmpty) {
+    final dir = await _avatarsDir();
+    if (dir.isEmpty) {
       return AvatarPick.invalid;
     }
     final separator = Platform.isWindows ? '\\' : '/';
-    final target = '$configDir${separator}avatar.$extension';
-    if (avatarPath.isNotEmpty && avatarPath != target) {
-      final old = File(avatarPath);
-      if (old.existsSync()) {
+    final target = '$dir$separator${_profileKey}.$extension';
+    for (final old in avatarVariants()) {
+      if (old != target) {
         try {
-          old.deleteSync();
+          File(old).deleteSync();
         } catch (_) {}
       }
     }
@@ -793,15 +875,32 @@ class AppController extends ChangeNotifier {
     return AvatarPick.done;
   }
 
+  /// Все файлы-варианты аватарки активного профиля (разные расширения).
+  List<String> avatarVariants() {
+    final path = avatarPath;
+    if (path.isEmpty) {
+      return const [];
+    }
+    final parent = File(path).parent.path;
+    final separator = Platform.isWindows ? '\\' : '/';
+    const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+    return [
+      for (final extension in extensions)
+        '$parent$separator${_profileKey}.$extension',
+    ];
+  }
+
   Future<void> removeAvatar() async {
     if (avatarPath.isEmpty) {
       return;
     }
-    final file = File(avatarPath);
-    if (file.existsSync()) {
-      try {
-        file.deleteSync();
-      } catch (_) {}
+    for (final variant in avatarVariants()) {
+      final file = File(variant);
+      if (file.existsSync()) {
+        try {
+          file.deleteSync();
+        } catch (_) {}
+      }
     }
     avatarPath = '';
     notifyListeners();
@@ -990,6 +1089,7 @@ class AppController extends ChangeNotifier {
     loginError = '';
     notifyListeners();
     await saveConfig();
+    await syncAvatarToProfile();
   }
 
   Future<void> switchAccount(LoginInfo account) async {
@@ -1023,6 +1123,7 @@ class AppController extends ChangeNotifier {
       login = account;
     }
     await saveConfig();
+    await syncAvatarToProfile();
     notifyListeners();
     _refreshSession();
   }
@@ -1036,6 +1137,7 @@ class AppController extends ChangeNotifier {
     accounts.removeWhere((account) => account.username == current.username);
     notifyListeners();
     await saveConfig();
+    await syncAvatarToProfile();
     if (current.token.isEmpty) {
       return;
     }
@@ -1052,6 +1154,7 @@ class AppController extends ChangeNotifier {
     accounts.removeWhere((element) => element.username == account.username);
     if (login?.username == account.username) {
       login = null;
+      await syncAvatarToProfile();
     }
     notifyListeners();
     await saveConfig();
@@ -1640,6 +1743,7 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
     saveConfig();
+    syncAvatarToProfile();
   }
 
   void setUsernameOverride(String value) {

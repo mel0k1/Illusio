@@ -503,6 +503,7 @@ class _AccountChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final s = S.of(context);
     final label = name ?? S.of(context).signIn;
     return Material(
       color: scheme.surfaceContainer,
@@ -515,14 +516,48 @@ class _AccountChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AccountAvatar(
-                controller: controller,
-                name: name ?? '',
-                radius: 14,
-                idleColor:
-                    name == null ? scheme.outlineVariant : null,
-                onIdleColor:
-                    name == null ? scheme.onSurfaceVariant : null,
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  AccountAvatar(
+                    controller: controller,
+                    name: name ?? '',
+                    radius: 14,
+                    idleColor:
+                        name == null ? scheme.outlineVariant : null,
+                    onIdleColor:
+                        name == null ? scheme.onSurfaceVariant : null,
+                  ),
+                  if (name != null)
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: GestureDetector(
+                        onTap: () => _editAvatar(context, controller),
+                        child: Tooltip(
+                          message: s.avatarImage,
+                          child: Container(
+                            width: 18,
+                            height: 18,
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: scheme.surfaceContainer,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.add_a_photo_outlined,
+                              size: 10,
+                              color: scheme.onPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               Padding(
                 padding: const EdgeInsets.only(left: 8, right: 10),
@@ -539,6 +574,56 @@ class _AccountChip extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Маленький кружок у аватарки: выбор картинки для активного профиля,
+/// при уже установленной — меню «заменить / убрать».
+Future<void> _editAvatar(
+  BuildContext context,
+  AppController controller,
+) async {
+  if (controller.avatarFile != null) {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextButton.icon(
+                onPressed: () => Navigator.of(sheetContext).pop('choose'),
+                icon: const Icon(Icons.add_photo_alternate_outlined, size: 20),
+                label: Text(S.of(sheetContext).chooseAvatar),
+              ),
+              TextButton.icon(
+                onPressed: () => Navigator.of(sheetContext).pop('remove'),
+                icon: const Icon(Icons.no_photography_outlined, size: 20),
+                label: Text(S.of(sheetContext).removeAvatar),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (action == 'remove') {
+      await controller.removeAvatar();
+      return;
+    }
+    if (action != 'choose' || !context.mounted) {
+      return;
+    }
+  }
+  if (!context.mounted) {
+    return;
+  }
+  final messenger = ScaffoldMessenger.of(context);
+  final s = S.of(context);
+  final result = await controller.chooseAvatar();
+  if (result == AvatarPick.invalid) {
+    messenger.showSnackBar(illusioSnackBar(s.avatarNotImage));
   }
 }
 
