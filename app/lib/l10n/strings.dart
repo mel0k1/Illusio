@@ -256,6 +256,7 @@ class S {
       : 'the main SS14 hub is always on, extras go below';
   String get addHub => ru ? 'Добавить хаб' : 'Add hub';
   String get removeHub => ru ? 'Убрать хаб' : 'Remove hub';
+  String get hubPresets => ru ? 'Готовые хабы' : 'Known hubs';
   String get hubAddress => ru ? 'Адрес хаба' : 'Hub address';
   String get clientSection => ru ? 'Клиент' : 'Client';
   String get installDir => ru ? 'Каталог для клиента' : 'Client directory';

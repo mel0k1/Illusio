@@ -1208,6 +1208,26 @@ class _SettingsScreenState extends State<SettingsScreen>
                 icon: const Icon(Icons.add, size: 18),
                 label: Text(s.addHub),
               ),
+              const SizedBox(height: 12),
+              Text(s.hubPresets,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (url, name) in _hubPresets)
+                    FilterChip(
+                      selected: controller.hubs.contains(url),
+                      onSelected: controller.hubs.contains(url)
+                          ? null
+                          : (_) => controller
+                              .setHubs([...controller.hubs, url]),
+                      label: Text(name),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
@@ -2627,3 +2647,11 @@ class _SwitchRow extends StatelessWidget {
     );
   }
 }
+
+/// Пресеты дополнительных хабов (как KnownUrls.DefaultHubs у WizardLauncher).
+const List<(String, String)> _hubPresets = [
+  ('https://hub.spacestation14.com/', 'Wizards'),
+  ('https://cdn.spacestationmultiverse.com/hub/', 'Multiverse'),
+  ('https://hub.simplestation.org/', 'Simple Station'),
+  ('https://cdn.blepstation.com/hub/', 'Blepstation'),
+];

@@ -1,6 +1,6 @@
 # Illusio — роадмап
 
-Обновлено: фаза 3 (экосистема модов) закрыта целиком — последним добито скрытие: контекст `Assembly.Load(byte[], ...)` в `AssemblyLoadContext.All` и Harmony-форки в префиксах скрытия.
+Обновлено: пресеты хабов в настройках (фаза 4, пункт 1); фаза 3 закрыта целиком.
 
 ## Исправлено
 
@@ -50,7 +50,7 @@
 
 ## Фаза 4 — UX и платформа
 
-1. Пресеты дополнительных хабов в настройках (Multiverse, Simple Station, Blepstation — как `KnownUrls.DefaultHubs` у WizardLauncher).
+1. (готово) Пресеты дополнительных хабов в настройках — чипы «Готовые хабы» в секции хабов: Wizards, Multiverse, Simple Station, Blepstation (значения из `KnownUrls.DefaultHubs` у WizardLauncher: `hub.spacestation14.com`, `cdn.spacestationmultiverse.com/hub/`, `hub.simplestation.org`, `cdn.blepstation.com/hub/`). Тап добавляет хаб в список (уже добавленные показываются выбранными и неактивными), дальше они работают как обычные пользовательские хабы — с ретраями и кэшем статусов.
 2. Информация о сервере через `api/servers/info?url=` (у официального `HubApi`) вместо отдельного `/info`-запроса, когда хаб отдаёт статус сам.
 3. Локальные серверы: запуск `Content.Server` из лаунчера для разработки (у WizardLauncher `LocalServerHost`), распознавание loopback-адресов (у них `IsLoopback`).
 4. Экспорт/импорт профиля настроек и избранного (у WizardLauncher `ProfileStore` с миграциями).
