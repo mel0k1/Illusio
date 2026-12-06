@@ -35,8 +35,8 @@
 
 Ссылки на реализацию: `WizardLauncher/src/Wizard.Launcher.Core/LegacyInjector.cs`, `ContentModuleSideload.cs`, `Compatibility.cs`.
 
-1. `LegacyInjector`-режим для DLL без маркера `IllusioMod`: загрузка сборки, поиск Harmony-патчей (`PatchAll` по всем типам), затем вызов статической точки входа. WizardLauncher перебирает имена типов `Bootstrap`, `EntryPoint`, `Loader`, `Plugin` и методов `Attach`, `Load`, `Init`, `Initialize`, `Start`, `Main` — совместимо с модами MarseyLoader.
-2. Детект Harmony-зависимости: анализ PE-ссылок на `0Harmony`/`HarmonyLib` или файл рядом с DLL; подгрузка 0Harmony в процесс при необходимости.
+1. (готово) `LegacyInjector`-режим для DLL без маркера `IllusioMod` — `loader/LegacyMods.cs` по образцу `Wizard.Launcher.Core/LegacyInjector.cs`: поиск Harmony-патчей (`PatchAll` по всем типам с `[HarmonyPatch]`/`[HarmonyPatchAll]`), затем вызов статической точки входа (типы `Bootstrap`, `EntryPoint`, `Loader`, `Plugin`, методы `Attach`, `Load`, `Init`, `Initialize`, `Start`, `Main` без параметров — совместимо с модами MarseyLoader). В `ApplyModList` безмаркерные DLL больше не пропускаются: инжект → при провале и наличии Harmony-зависимости повтор в потоке после загрузки контента → иначе запись в лог. Сайдлоад через InitMod (`Subverters`) при ошибке InitMod тоже падает в legacy-инжект.
+2. (готово) Детект Harmony-зависимости: `LegacyMods.NeedsHarmony` — PE-ссылки на `0Harmony`/`HarmonyLib` или файл `0Harmony.dll`/`HarmonyLib.dll` рядом с DLL. Отдельная подгрузка 0Harmony не нужна: Lib.Harmony всегда в процессе лоадера. `scan-mods` классифицирует безмаркерные DLL (`legacy`, `game = !legacy`) — старые Marsey-моды попадают в раздел «DLL-патчи», настоящие game-client моды остаются в сайдлоаде; флаг `legacy` пробрасывается через `core/src/sys.rs` в UI (задел под страницу «Совместимость»).
 3. Game-client моды (аналог Marsey Subverse / CypherClient) — отдельный путь сайдлоада через `InitMod`, как у нас уже сделано для ModLoader; свести оба пути в один каталог совместимости.
 4. Страница «Совместимость» в настройках: список модов с пометкой режима загрузки (IllusioMod / legacy / sideload) и ошибок инжекта в лог.
 

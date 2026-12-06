@@ -13,6 +13,7 @@ pub struct ModEntry {
     pub description: String,
     pub version: String,
     pub game: bool,
+    pub legacy: bool,
     pub preload: bool,
 }
 
@@ -28,6 +29,8 @@ pub struct DllMeta {
     pub version: String,
     #[serde(default)]
     pub game: bool,
+    #[serde(default)]
+    pub legacy: bool,
     #[serde(default)]
     pub preload: bool,
 }
@@ -158,6 +161,7 @@ pub fn scan_mods(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, Stri
                 .filter(|value| !value.trim().is_empty())
                 .unwrap_or_default(),
             game: meta.map(|meta| meta.game).unwrap_or(false),
+            legacy: meta.map(|meta| meta.legacy).unwrap_or(false),
             preload: meta.map(|meta| meta.preload).unwrap_or(false),
         });
     }
@@ -223,6 +227,22 @@ mod tests {
     fn missing_dir_is_empty() {
         let dir = std::env::temp_dir().join("illusio-no-such-mods-dir");
         assert!(scan_mods(&dir, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn legacy_flag_passes_through_metadata() {
+        let dir = std::env::temp_dir().join(format!("illusio-mods-legacy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join("old.dll")).unwrap();
+        let metadata = vec![DllMeta {
+            file_name: "old.dll".into(),
+            legacy: true,
+            ..DllMeta::default()
+        }];
+        let mods = scan_mods(&dir, &metadata).unwrap();
+        assert!(mods[0].legacy);
+        assert!(!mods[0].game);
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

@@ -77,9 +77,9 @@ internal static class Subverters
 
         foreach (var path in paths)
         {
+            Assembly? assembly = null;
             try
             {
-                Assembly? assembly = null;
                 Hidesey.SuppressAssemblyLoadDuring(() => assembly = Assembly.LoadFrom(path));
                 if (assembly == null)
                     continue;
@@ -92,6 +92,14 @@ internal static class Subverters
             {
                 Console.WriteLine(
                     $"[ILLUSIO-SUBVERT] {Path.GetFileName(path)}: {e.InnerException?.Message ?? e.Message}");
+                if (assembly != null
+                    && !LegacyMods.TryInject(
+                        assembly,
+                        LegacyMods.SafeTypes(assembly),
+                        Path.GetFileName(path)))
+                {
+                    Console.WriteLine($"[ILLUSIO-SUBVERT] {Path.GetFileName(path)}: legacy тоже не применился");
+                }
             }
         }
     }
@@ -946,7 +954,21 @@ internal class Program
         {
             if (mod.Marker == null)
             {
-                Console.WriteLine($"[ILLUSIO-MODS] {mod.Name}: нет класса {MarkerType}, пропуск");
+                if (LegacyMods.TryInject(mod.Assembly, LegacyMods.SafeTypes(mod.Assembly), mod.Name))
+                {
+                    ModLog.Record($"patch legacy: {mod.Name}");
+                }
+                else if (LegacyMods.NeedsHarmony(mod.Path))
+                {
+                    Console.WriteLine(
+                        $"[ILLUSIO-MODS] {mod.Name}: legacy не применился, повтор после загрузки контента");
+                    failed.Add(mod);
+                }
+                else
+                {
+                    Console.WriteLine($"[ILLUSIO-MODS] {mod.Name}: нет ни Harmony-патчей, ни точки входа");
+                    ModLog.Record($"legacy skipped: {mod.Name}");
+                }
                 continue;
             }
 
@@ -1044,6 +1066,7 @@ internal class Program
                 var version = assembly.GetName().Version?.ToString() ?? "";
                 if (type == null)
                 {
+                    var legacy = LegacyMods.NeedsHarmony(dll);
                     results.Add(new
                     {
                         file = Path.GetFileName(dll),
@@ -1051,7 +1074,8 @@ internal class Program
                         description = "",
                         version,
                         preload = false,
-                        game = true,
+                        game = !legacy,
+                        legacy,
                     });
                     continue;
                 }
@@ -1067,6 +1091,7 @@ internal class Program
                     version,
                     preload,
                     game = false,
+                    legacy = false,
                 });
             }
             catch (Exception e)
