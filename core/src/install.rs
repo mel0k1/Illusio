@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::acz;
 use crate::engine;
+use crate::hub::normalize_server_address;
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_MAX_TIME: Duration = Duration::from_secs(10_800);
@@ -41,10 +42,36 @@ pub struct ServerBuild {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ServerAuthInfo {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_auth_mode")]
     pub mode: i64,
     #[serde(default, rename = "public_key")]
     pub public_key: String,
+}
+
+fn deserialize_auth_mode<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|value| value as i64))
+            .unwrap_or(0),
+        serde_json::Value::String(text) => {
+            let text = text.trim();
+            if text.eq_ignore_ascii_case("optional") {
+                0
+            } else if text.eq_ignore_ascii_case("required") {
+                1
+            } else if text.eq_ignore_ascii_case("disabled") {
+                2
+            } else {
+                text.parse().unwrap_or(0)
+            }
+        }
+        _ => 0,
+    })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -84,7 +111,10 @@ pub struct ServerPrivacy {
 }
 
 pub fn info_url(server_url: &str) -> String {
-    format!("{}/info", server_url.trim_end_matches('/'))
+    format!(
+        "{}/info",
+        normalize_server_address(server_url).trim_end_matches('/')
+    )
 }
 
 fn status_client() -> Result<reqwest::blocking::Client, String> {
@@ -1452,9 +1482,57 @@ mod tests {
     }
 
     #[test]
+    fn parses_info_with_string_auth_mode() {
+        let raw = r#"{
+            "connect_address": "udp://zona14.t33.cz:1212",
+            "auth": {
+                "mode": "Required",
+                "public_key": "Eem2QpEARu4nCHVDlgHpofZgUrFfgkh1DxmWJRkIGAg="
+            },
+            "build": {
+                "engine_version": "288.1.5",
+                "fork_id": "zona14",
+                "version": "c7f2c720322ee950fec703317627c2f4621da67e",
+                "download_url": "https://cdn.zona14.t33.cz/fork/zona14/file/SS14.Client.zip",
+                "hash": "A2E5",
+                "acz": false,
+                "manifest_url": "https://cdn.zona14.t33.cz/fork/zona14/manifest",
+                "manifest_download_url": "https://cdn.zona14.t33.cz/fork/zona14/download",
+                "manifest_hash": "AE01"
+            },
+            "desc": "High-roleplay S.T.A.L.K.E.R."
+        }"#;
+        let info: ServerInfo = serde_json::from_str(raw).expect("parse failed");
+        assert_eq!(info.auth.mode, 1);
+        assert_eq!(info.auth.public_key.len(), 44);
+        assert_eq!(info.build.fork_id, "zona14");
+        assert!(!info.build.acz);
+    }
+
+    #[test]
+    fn parses_info_with_legacy_int_auth_mode() {
+        let raw =
+            r#"{"connect_address":"udp://a:1212","auth":{"mode":1,"public_key":"k"},"build":{}}"#;
+        let info: ServerInfo = serde_json::from_str(raw).expect("parse failed");
+        assert_eq!(info.auth.mode, 1);
+        let raw = r#"{"auth":{"mode":"Disabled","public_key":"k"}}"#;
+        let info: ServerInfo = serde_json::from_str(raw).expect("parse failed");
+        assert_eq!(info.auth.mode, 2);
+    }
+
+    #[test]
     fn builds_info_url() {
-        assert_eq!(info_url("example.com"), "example.com/info");
-        assert_eq!(info_url("example.com/"), "example.com/info");
+        assert_eq!(info_url("example.com"), "http://example.com:1212/info");
+        assert_eq!(info_url("example.com/"), "http://example.com:1212/info");
+        assert_eq!(
+            info_url("ss14://game.example.com"),
+            "http://game.example.com:1212/info"
+        );
+        assert_eq!(
+            info_url("ss14s://game.example.com"),
+            "https://game.example.com/info"
+        );
+        assert_eq!(info_url("https://example.com/"), "https://example.com/info");
     }
 
     #[test]

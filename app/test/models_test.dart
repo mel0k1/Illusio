@@ -56,6 +56,12 @@ void main() {
       '2026-01-01T10:00:00.000Z',
     );
 
+    final camel = HubServer.fromMap({
+      'address': 'ss14://example.com',
+      'roundStartTime': '2026-01-01T10:00:00Z',
+    });
+    expect(camel.roundStartedAt, isNotNull);
+
     final broken = HubServer.fromMap({
       'address': 'ss14://example.com',
       'round_start_time': 'not-a-date',

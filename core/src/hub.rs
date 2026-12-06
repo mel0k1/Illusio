@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 pub const DEFAULT_HUB_URL: &str = "https://hub.spacestation14.com/";
 pub const FALLBACK_HUB_URL: &str = "https://hub.fallback.spacestation14.com/";
+pub const DEFAULT_SERVER_PORT: u16 = 1212;
 
 fn normalize_tag(tag: &str) -> String {
     let clean = tag.trim().to_lowercase();
@@ -90,6 +91,13 @@ fn value_int(value: Option<&serde_json::Value>) -> i64 {
     }
 }
 
+fn value_player_count(value: Option<&serde_json::Value>) -> i64 {
+    match value {
+        Some(serde_json::Value::Array(items)) => items.len() as i64,
+        other => value_int(other),
+    }
+}
+
 fn value_bool(value: Option<&serde_json::Value>) -> bool {
     matches!(value, Some(serde_json::Value::Bool(true)))
 }
@@ -127,8 +135,10 @@ fn hub_server_from_value(value: &serde_json::Value) -> Option<HubServer> {
     Some(HubServer {
         address,
         name: value_string(status.and_then(|status| status.get("name"))),
-        players: value_int(status.and_then(|status| status.get("players"))),
-        soft_max_players: value_int(status.and_then(|status| status.get("soft_max_players"))),
+        players: value_player_count(status.and_then(|status| status.get("players"))),
+        soft_max_players: value_int(status.and_then(|status| status.get("soft_max_players"))).max(
+            value_int(status.and_then(|status| status.get("softMaxPlayers"))),
+        ),
         tags: merge_tags(
             value_strings(status.and_then(|status| status.get("tags"))),
             value_strings(entry.get("inferredTags")),
@@ -201,9 +211,35 @@ pub fn normalize_server_address(server_url: &str) -> String {
         return format!("https://{rest}");
     }
     if let Some(rest) = trimmed.strip_prefix("ss14://") {
-        return format!("http://{rest}");
+        return with_default_port("http", rest);
     }
-    trimmed.to_string()
+    if trimmed.contains("://") || trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    with_default_port("http", trimmed)
+}
+
+fn with_default_port(scheme: &str, rest: &str) -> String {
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.is_empty() || authority_has_explicit_port(authority) {
+        return format!("{scheme}://{rest}");
+    }
+    format!("{scheme}://{authority}:{DEFAULT_SERVER_PORT}{tail}")
+}
+
+fn authority_has_explicit_port(authority: &str) -> bool {
+    match authority.rfind(':') {
+        Some(index) => {
+            if authority.starts_with('[') {
+                authority[..index].ends_with(']')
+            } else {
+                let digits = &authority[index + 1..];
+                !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+            }
+        }
+        None => false,
+    }
 }
 
 pub fn hub_url(value: &str) -> String {
@@ -407,12 +443,44 @@ mod tests {
         );
         assert_eq!(
             normalize_server_address("ss14://wormix14.site"),
-            "http://wormix14.site"
+            "http://wormix14.site:1212"
+        );
+        assert_eq!(
+            normalize_server_address("ss14://wormix14.site:4002/"),
+            "http://wormix14.site:4002/"
+        );
+        assert_eq!(
+            normalize_server_address("wormix14.site"),
+            "http://wormix14.site:1212"
+        );
+        assert_eq!(
+            normalize_server_address("wormix14.site/status"),
+            "http://wormix14.site:1212/status"
+        );
+        assert_eq!(
+            normalize_server_address("ss14://[2001:db8::1]"),
+            "http://[2001:db8::1]:1212"
+        );
+        assert_eq!(
+            normalize_server_address("ss14://[2001:db8::1]:4002"),
+            "http://[2001:db8::1]:4002"
         );
         assert_eq!(
             normalize_server_address("https://example.com"),
             "https://example.com"
         );
+    }
+
+    #[test]
+    fn counts_player_lists() {
+        let raw = r#"[
+            {"address":"ss14://a.example","statusData":{"name":"A","players":["x","y","z"]}},
+            {"address":"ss14://b.example","statusData":{"name":"B","players":7,"softMaxPlayers":64}}
+        ]"#;
+        let servers = parse_hub_body(raw).unwrap();
+        assert_eq!(servers[0].players, 3);
+        assert_eq!(servers[1].players, 7);
+        assert_eq!(servers[1].soft_max_players, 64);
     }
 
     #[test]

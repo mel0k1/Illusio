@@ -73,7 +73,7 @@ class HubServer {
       runLevel: _int(raw['run_level']),
       roundId: _int(raw['round_id']),
       statusMessage: _string(raw['status_message']),
-      roundStartTime: _string(raw['round_start_time']),
+      roundStartTime: _string(raw['roundStartTime'] ?? raw['round_start_time']),
       panicBunker: raw['panic_bunker'] == true,
       babyJail: raw['baby_jail'] == true,
       queue: _int(raw['queue']),
