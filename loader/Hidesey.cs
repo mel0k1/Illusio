@@ -67,6 +67,9 @@ internal enum HideLevel
 
 internal static class Hidesey
 {
+    /// <summary>Имя контекста, в который попадают сборки, загруженные из байтов (например, моды).</summary>
+    internal const string InMemoryContextName = "Assembly.Load(byte[], ...)";
+
     internal static readonly string[] CoreNames =
     {
         "illusio-loader",
@@ -76,7 +79,7 @@ internal static class Hidesey
         "Anonymously Hosted DynamicMethods Assembly",
     };
 
-    internal static readonly string[] CorePrefixes = { "Mono.Cecil", "MonoMod", "illusio-scan-", "Marsey", "Illusio" };
+    internal static readonly string[] CorePrefixes = { "Mono.Cecil", "MonoMod", "illusio-scan-", "Marsey", "Illusio", "Harmony" };
 
     private static HideLevel _level = HideLevel.Normal;
     private static readonly HashSet<string> ModNames = new(StringComparer.OrdinalIgnoreCase);
@@ -109,6 +112,7 @@ internal static class Hidesey
         {
             PatchAssemblyLocation(harmony);
             PatchLoadContextAssemblies(harmony);
+            PatchLoadContextAll(harmony);
         }
         if (_level >= HideLevel.Unconditional)
         {
@@ -393,6 +397,30 @@ internal static class Hidesey
         }
     }
 
+    /// <summary>Trace домена приложения: контекст «Assembly.Load(byte[], ...)» выдает загрузку модов из байтов.</summary>
+    private static void PatchLoadContextAll(Harmony harmony)
+    {
+        var getter = AccessTools.PropertyGetter(typeof(AssemblyLoadContext), "All");
+        if (getter == null)
+            return;
+
+        try
+        {
+            harmony.Patch(
+                getter,
+                postfix: new HarmonyMethod(typeof(Hidesey), nameof(LoadContextsPostfix)));
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"[ILLUSIO-STEALTH] ALC.All: {e.Message}");
+        }
+    }
+
+    private static bool IsHiddenContext(AssemblyLoadContext? context)
+    {
+        return context?.Name == InMemoryContextName;
+    }
+
     private static void AssembliesPostfix(ref Assembly[] __result)
     {
         if (!Active || __result.Length == 0)
@@ -463,6 +491,20 @@ internal static class Hidesey
             return;
 
         __result = __result.Where(value => !IsHidden(value)).ToList();
+    }
+
+    private static void LoadContextsPostfix(ref IEnumerable<AssemblyLoadContext>? __result)
+    {
+        if (!Active || __result == null)
+            return;
+
+        if (!__result.Any(IsHiddenContext))
+            return;
+
+        if (FromHidden())
+            return;
+
+        __result = __result.Where(value => !IsHiddenContext(value)).ToList();
     }
 
     private static void StackTracePostfix(ref string __result)
