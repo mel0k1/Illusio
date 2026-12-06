@@ -559,14 +559,17 @@ class _AccountChip extends StatelessWidget {
                     ),
                 ],
               ),
-              Padding(
-                padding: const EdgeInsets.only(left: 8, right: 10),
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: scheme.onSurface,
-                      ),
-                  overflow: TextOverflow.ellipsis,
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8, right: 10),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: scheme.onSurface,
+                        ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ],
@@ -579,7 +582,24 @@ class _AccountChip extends StatelessWidget {
 
 /// Маленький кружок у аватарки: выбор картинки для активного профиля,
 /// при уже установленной — меню «заменить / убрать».
+bool _editAvatarBusy = false;
+
 Future<void> _editAvatar(
+  BuildContext context,
+  AppController controller,
+) async {
+  if (_editAvatarBusy) {
+    return;
+  }
+  _editAvatarBusy = true;
+  try {
+    await _editAvatarBody(context, controller);
+  } finally {
+    _editAvatarBusy = false;
+  }
+}
+
+Future<void> _editAvatarBody(
   BuildContext context,
   AppController controller,
 ) async {

@@ -764,9 +764,9 @@ class AppController extends ChangeNotifier {
   /// Аватарка привязана к одному профилю: файл `avatars/<ключ>.<ext>`,
   /// ключ — имя активного аккаунта или гостя.
   String get _profileKey {
-    final login = login?.username.trim();
-    if (login != null && login.isNotEmpty) {
-      return _sanitizeAvatarKey(login);
+    final active = login?.username.trim();
+    if (active != null && active.isNotEmpty) {
+      return _sanitizeAvatarKey(active);
     }
     final guest = guestUsername.trim();
     if (guest.isNotEmpty) {
@@ -777,10 +777,38 @@ class AppController extends ChangeNotifier {
 
   String _sanitizeAvatarKey(String raw) {
     final cleaned = raw.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final capped = cleaned.length > 48 ? cleaned.substring(0, 48) : cleaned;
-    return capped.isEmpty || capped == '.' || capped == '..'
-        ? 'default'
-        : capped;
+    final capped = cleaned.length > 40 ? cleaned.substring(0, 40) : cleaned;
+    if (capped.isEmpty || capped == '.' || capped == '..') {
+      return 'default';
+    }
+    if (capped != raw) {
+      return '$capped.${_avatarNameHash(raw)}';
+    }
+    return capped;
+  }
+
+  /// Короткий стабильный хеш имени: «Гость» и «Гость2» не слипаются в один ключ.
+  String _avatarNameHash(String raw) {
+    var hash = 0x811c9dc5;
+    for (final unit in raw.codeUnits) {
+      hash = ((hash ^ (unit & 0xff)) * 0x01000193) & 0xffffffff;
+      hash = ((hash ^ ((unit >> 8) & 0xff)) * 0x01000193) & 0xffffffff;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
+  }
+
+  /// Старые общие файлы `avatar.<ext>` из корня каталога конфига.
+  Future<List<String>> _legacyAvatarFiles() async {
+    final configDir = await configDirPath();
+    if (configDir.isEmpty) {
+      return const [];
+    }
+    final separator = Platform.isWindows ? '\\' : '/';
+    const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+    return [
+      for (final extension in extensions)
+        '$configDir${separator}avatar.$extension',
+    ];
   }
 
   Future<String> _avatarsDir() async {
@@ -812,7 +840,7 @@ class AppController extends ChangeNotifier {
     const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
     String? found;
     for (final extension in extensions) {
-      final candidate = '$dir$separator${_profileKey}.$extension';
+      final candidate = '$dir$separator$_profileKey.$extension';
       if (File(candidate).existsSync()) {
         found = candidate;
         break;
@@ -824,11 +852,14 @@ class AppController extends ChangeNotifier {
         for (final extension in extensions) {
           final legacy = '$configDir${separator}avatar.$extension';
           if (File(legacy).existsSync()) {
-            final migrated = '$dir$separator${_profileKey}.$extension';
+            final migrated = '$dir$separator$_profileKey.$extension';
             try {
               await File(legacy).copy(migrated);
               found = migrated;
-            } catch (_) {}
+            } catch (_) {
+              // Копировать не вышло, но старый файл на месте: показываем его.
+              found = legacy;
+            }
             break;
           }
         }
@@ -860,13 +891,18 @@ class AppController extends ChangeNotifier {
       return AvatarPick.invalid;
     }
     final separator = Platform.isWindows ? '\\' : '/';
-    final target = '$dir$separator${_profileKey}.$extension';
+    final target = '$dir$separator$_profileKey.$extension';
     for (final old in avatarVariants()) {
       if (old != target) {
         try {
           File(old).deleteSync();
         } catch (_) {}
       }
+    }
+    for (final legacy in await _legacyAvatarFiles()) {
+      try {
+        File(legacy).deleteSync();
+      } catch (_) {}
     }
     await File(file.path).copy(target);
     avatarPath = target;
@@ -886,23 +922,28 @@ class AppController extends ChangeNotifier {
     const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
     return [
       for (final extension in extensions)
-        '$parent$separator${_profileKey}.$extension',
+        '$parent$separator$_profileKey.$extension',
     ];
   }
 
   Future<void> removeAvatar() async {
-    if (avatarPath.isEmpty) {
-      return;
-    }
-    for (final variant in avatarVariants()) {
-      final file = File(variant);
+    final variants = avatarVariants();
+    final legacy = await _legacyAvatarFiles();
+    final had = avatarPath.isNotEmpty ||
+        variants.any((path) => File(path).existsSync()) ||
+        legacy.any((path) => File(path).existsSync());
+    avatarPath = '';
+    for (final path in [...variants, ...legacy]) {
+      final file = File(path);
       if (file.existsSync()) {
         try {
           file.deleteSync();
         } catch (_) {}
       }
     }
-    avatarPath = '';
+    if (!had) {
+      return;
+    }
     notifyListeners();
     saveConfig();
   }
@@ -974,7 +1015,11 @@ class AppController extends ChangeNotifier {
         }
         final state = await Isolate.run(
           () => Core.contentState(
-            jsonEncode({'server_url': server.url, 'install_dir': installDir}),
+            jsonEncode({
+              'server_url': server.url,
+              'install_dir': installDir,
+              'hubs': hubs,
+            }),
           ),
         );
         if (state['ok'] != true || state['actual'] == true) {
@@ -1649,6 +1694,7 @@ class AppController extends ChangeNotifier {
     final payload = jsonEncode({
       'server_url': selectedServer?.url ?? '',
       'install_dir': installDir,
+      'hubs': hubs,
     });
     try {
       final started = await Isolate.run(() => Core.startVerify(payload));
@@ -1729,6 +1775,7 @@ class AppController extends ChangeNotifier {
   }
 
   void setGuestUsername(String value) {
+    final oldKey = _profileKey;
     guestUsername = value;
     if (isGuest) {
       login = LoginInfo(
@@ -1743,7 +1790,38 @@ class AppController extends ChangeNotifier {
     }
     notifyListeners();
     saveConfig();
-    syncAvatarToProfile();
+    syncAvatarToProfile().then((_) => _carryAvatar(oldKey));
+  }
+
+  /// Переименование гостя переносит его аватарку под новый ключ профиля.
+  Future<void> _carryAvatar(String oldKey) async {
+    final newKey = _profileKey;
+    if (oldKey == newKey) {
+      return;
+    }
+    final dir = await _avatarsDir();
+    if (dir.isEmpty) {
+      return;
+    }
+    final separator = Platform.isWindows ? '\\' : '/';
+    const extensions = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'];
+    for (final extension in extensions) {
+      final old = '$dir$separator$oldKey.$extension';
+      if (!File(old).existsSync()) {
+        continue;
+      }
+      final target = '$dir$separator$newKey.$extension';
+      if (File(target).existsSync()) {
+        return;
+      }
+      try {
+        await File(old).copy(target);
+        avatarPath = target;
+        notifyListeners();
+        saveConfig();
+      } catch (_) {}
+      return;
+    }
   }
 
   void setUsernameOverride(String value) {
