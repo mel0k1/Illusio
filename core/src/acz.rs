@@ -93,8 +93,15 @@ pub fn fetch_manifest(manifest_url: &str) -> Result<(Vec<ManifestEntry>, String)
         .unwrap_or(false);
     let reader = response;
     let raw = if compressed {
-        zstd::stream::decode_all(reader.take(64 * 1024 * 1024))
-            .map_err(|error| format!("не удалось распаковать манифест: {error}"))?
+        // Лимит стоит на распакованных байтах: 64 МБ сжатых могут разрастись в гигабайты.
+        let decoder = zstd::stream::read::Decoder::new(reader.take(64 * 1024 * 1024))
+            .map_err(|error| format!("не удалось распаковать манифест: {error}"))?;
+        let mut buffer = Vec::new();
+        decoder
+            .take(64 * 1024 * 1024)
+            .read_to_end(&mut buffer)
+            .map_err(|error| format!("не удалось распаковать манифест: {error}"))?;
+        buffer
     } else {
         let mut buffer = Vec::new();
         reader

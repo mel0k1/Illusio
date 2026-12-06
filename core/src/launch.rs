@@ -617,7 +617,14 @@ pub fn is_loopback_address(address: &str) -> bool {
             .unwrap_or("")
             .to_ascii_lowercase()
     };
-    host == "localhost" || host == "::1" || host.starts_with("127.")
+    if host == "localhost" {
+        return true;
+    }
+    // Только настоящий IP-адрес: «127.0.0.1.evil.com» это публичное имя,
+    // и мимо прокси оно не должно проходить.
+    host.parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
 }
 
 fn apply_proxy_env(command: &mut Command, proxy: &ProxyConfig, loopback: bool) {

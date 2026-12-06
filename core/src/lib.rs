@@ -945,6 +945,8 @@ struct ContentStatePayload {
     server_url: String,
     #[serde(default, rename = "install_dir")]
     install_dir: String,
+    #[serde(default, rename = "hubs")]
+    hubs: Vec<String>,
 }
 
 #[no_mangle]
@@ -952,7 +954,11 @@ pub unsafe extern "C" fn illusio_content_state(raw: *const c_char) -> *mut c_cha
     guarded(
         || match serde_json::from_str::<ContentStatePayload>(&read_ptr(raw)) {
             Ok(payload) => {
-                match install::content_state(&payload.server_url, &payload.install_dir) {
+                match install::content_state(
+                    &payload.server_url,
+                    &payload.install_dir,
+                    &payload.hubs,
+                ) {
                     Ok(actual) => serde_json::json!({
                         "ok": true,
                         "actual": actual,

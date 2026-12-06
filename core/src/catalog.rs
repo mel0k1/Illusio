@@ -176,7 +176,10 @@ pub fn download(entry: &CatalogEntry) -> Result<(PathBuf, u64), String> {
     let dir = crate::config::mods_dir().ok_or("каталог конфигурации не найден")?;
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let dest = dir.join(&file);
-    let tmp = dir.join(format!("{file}.part-{}", std::process::id()));
+    // Счётчик в имени: два параллельных скачивания одной записи не пишут в один файл.
+    static DOWNLOAD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = DOWNLOAD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{file}.part-{}-{seq}", std::process::id()));
 
     let client = download_client()?;
     let mut response = client

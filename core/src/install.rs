@@ -325,7 +325,8 @@ pub fn extract_zip(zip_path: &Path, target: &Path) -> Result<(), String> {
         #[cfg(unix)]
         if let Some(mode) = entry.unix_mode() {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode));
+            // Маскируем: в архиве могут лежать setuid/setgid-биты, они не нужны.
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode & 0o777));
         }
     }
     Ok(())
@@ -502,8 +503,12 @@ pub fn start_download(spec: DownloadSpec) -> Result<(), String> {
     Ok(())
 }
 
-pub fn content_state(server_url: &str, install_dir_raw: &str) -> Result<bool, String> {
-    let info = fetch_info(server_url)?;
+pub fn content_state(
+    server_url: &str,
+    install_dir_raw: &str,
+    hubs: &[String],
+) -> Result<bool, String> {
+    let info = fetch_info_via_hubs(server_url, hubs)?;
     let build = info.build.clone();
     let root = resolve_install_root(install_dir_raw)?;
     let fork = build.fork_id.trim();
@@ -525,11 +530,14 @@ pub struct VerifySpec {
     pub server_url: String,
     #[serde(default, rename = "install_dir")]
     pub install_dir: String,
+    #[serde(default, rename = "hubs")]
+    pub hubs: Vec<String>,
 }
 
 pub fn start_verify(spec: VerifySpec) -> Result<(), String> {
     let server_url = spec.server_url.trim().to_string();
     let install_dir = spec.install_dir.trim().to_string();
+    let hubs = spec.hubs;
     let mut state = job()
         .state
         .lock()
@@ -557,6 +565,7 @@ pub fn start_verify(spec: VerifySpec) -> Result<(), String> {
         let spec = VerifySpec {
             server_url,
             install_dir,
+            hubs,
         };
         let result = catch_unwind(AssertUnwindSafe(|| run_verify(spec)));
         if result.is_err() {
@@ -638,7 +647,7 @@ fn verify_job(spec: &VerifySpec) -> Result<String, String> {
         set_state(|state| {
             state.message = "получаем данные сервера".into();
         });
-        let info = fetch_info(server_url)?;
+        let info = fetch_info_via_hubs(server_url, &spec.hubs)?;
         build = Some(info.build.clone());
     }
 
@@ -1428,7 +1437,23 @@ fn download_to(url: &str, path: &Path) -> Result<(), String> {
     }
     let response = request.send().map_err(|error| error.to_string())?;
     if offset > 0 && response.status().as_u16() == 206 {
-        set_state(|state| state.message = "продолжаем загрузку".into());
+        // Сервер обязан вернуть тот старт, что мы просили: Content-Range «bytes START-END/TOTAL».
+        // Чужой старт прицепляет докачку мусором, поэтому не совпало — качаем заново.
+        let start_matches = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split('/').next())
+            .and_then(|value| value.strip_prefix("bytes "))
+            .and_then(|value| value.split('-').next())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .map(|start| start == offset)
+            .unwrap_or(false);
+        if start_matches {
+            set_state(|state| state.message = "продолжаем загрузку".into());
+        } else {
+            offset = 0;
+        }
     } else {
         offset = 0;
     }

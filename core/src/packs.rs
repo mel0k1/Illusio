@@ -54,7 +54,7 @@ pub fn list_packs(dir: &Path) -> Vec<ResPackInfo> {
         }
         if let Ok(entries) = fs::read_dir(&path) {
             for file in entries.flatten() {
-                walk_pack(&file.path(), &mut info);
+                walk_pack(&file.path(), &mut info, 0);
             }
         }
         packs.push(info);
@@ -63,11 +63,17 @@ pub fn list_packs(dir: &Path) -> Vec<ResPackInfo> {
     packs
 }
 
-fn walk_pack(path: &Path, info: &mut ResPackInfo) {
+/// Глубина обхода ограничена: симлинк-цикл в паке не должен уронить лаунчер.
+const MAX_PACK_DEPTH: usize = 16;
+
+fn walk_pack(path: &Path, info: &mut ResPackInfo, depth: usize) {
+    if depth >= MAX_PACK_DEPTH {
+        return;
+    }
     if path.is_dir() {
         if let Ok(entries) = fs::read_dir(path) {
             for entry in entries.flatten() {
-                walk_pack(&entry.path(), info);
+                walk_pack(&entry.path(), info, depth + 1);
             }
         }
         return;

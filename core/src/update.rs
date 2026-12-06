@@ -334,11 +334,8 @@ pub fn install_release(asset_url: &str, asset_name: &str) -> Result<(), String> 
         state.error = String::new();
         state.running = true;
     });
-    let archive = match download_asset(
-        asset_url,
-        &std::env::temp_dir().join("illusio-update"),
-        asset_name,
-    ) {
+    let archive_dir = update_dir()?;
+    let archive = match download_asset(asset_url, &archive_dir, asset_name) {
         Ok(value) => value,
         Err(message) => {
             set_release_state(|state| {
@@ -424,12 +421,51 @@ pub fn download_asset(url: &str, dest_dir: &Path, name: &str) -> Result<PathBuf,
     Ok(dest)
 }
 
+/// Каталог для файлов самообновления. Имя неугадываемое, создание эксклюзивное:
+/// предсозданный кем-то каталог в /tmp нельзя подменить между записью и чтением.
+fn update_dir() -> Result<PathBuf, String> {
+    let base = std::env::temp_dir();
+    for _ in 0..8 {
+        let dir = base.join(format!(
+            "illusio-update-{}-{:x}",
+            std::process::id(),
+            rand_suffix()
+        ));
+        match fs::create_dir(&dir) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+                }
+                return Ok(dir);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("не удалось создать каталог обновления".into())
+}
+
+fn rand_suffix() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut value = nanos ^ ((std::process::id() as u64) << 48);
+    value ^= value >> 12;
+    value = value.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    value ^= value >> 25;
+    value
+}
+
 fn exe_path() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("не удалось определить путь лаунчера: {error}"))
 }
 
-fn script_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("illusio-update-{}", std::process::id()))
+fn script_dir() -> Result<PathBuf, String> {
+    update_dir()
 }
 
 fn spawn_detached(mut command: Command) -> Result<(), String> {
@@ -464,8 +500,7 @@ fn apply_windows(
 ) -> Result<(), String> {
     crate::install::extract_zip(archive, extracted)?;
     let pid = std::process::id();
-    let script = script_dir().join("update.ps1");
-    fs::create_dir_all(script.parent().unwrap()).map_err(|error| error.to_string())?;
+    let script = script_dir()?.join("update.ps1");
     let body = format!(
         "$deadline = (Get-Date).AddSeconds(60)\r\nwhile (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{\r\n  Start-Sleep -Milliseconds 500\r\n  if ((Get-Date) -gt $deadline) {{ break }}\r\n}}\r\nfunction Copy-Stage([string]$src, [string]$dst) {{\r\n  try {{\r\n    Copy-Item -LiteralPath $src -Destination $dst -Force\r\n  }} catch {{\r\n    Copy-Item -LiteralPath $src -Destination ($dst + '.pending') -Force\r\n  }}\r\n}}\r\nfunction Copy-Tree([string]$root, [string]$out) {{\r\n  New-Item -ItemType Directory -Force -Path $out | Out-Null\r\n  Get-ChildItem -LiteralPath $root -Recurse -Force | ForEach-Object {{\r\n    $rel = $_.FullName.Substring($root.Length).TrimStart('\\', '/')\r\n    if ($rel.Length -eq 0) {{ return }}\r\n    $dst = Join-Path $out $rel\r\n    if ($_.PSIsContainer) {{\r\n      New-Item -ItemType Directory -Force -Path $dst | Out-Null\r\n    }} else {{\r\n      Copy-Stage $_.FullName $dst\r\n    }}\r\n  }}\r\n}}\r\nCopy-Tree '{src}' '{dst}'\r\nStart-Process -FilePath '{exe}'\r\n",
         pid = pid,
@@ -501,8 +536,7 @@ fn sh_quote(value: &str) -> String {
 #[cfg(target_os = "linux")]
 fn apply_linux(archive: &Path, install: &Path, exe: &Path) -> Result<(), String> {
     let pid = std::process::id();
-    let script = script_dir().join("update.sh");
-    fs::create_dir_all(script.parent().unwrap()).map_err(|error| error.to_string())?;
+    let script = script_dir()?.join("update.sh");
     let install_name = install
         .file_name()
         .and_then(|value| value.to_str())
@@ -551,8 +585,7 @@ fn apply_macos(
 ) -> Result<(), String> {
     crate::install::extract_zip(archive, extracted)?;
     let pid = std::process::id();
-    let script = script_dir().join("update.sh");
-    fs::create_dir_all(script.parent().unwrap()).map_err(|error| error.to_string())?;
+    let script = script_dir()?.join("update.sh");
     let stage = extracted.join("app");
     let stage_app = stage.join(
         app_path

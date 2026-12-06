@@ -392,6 +392,18 @@ pub fn save_to(path: &PathBuf, config: &Config) -> Result<(), String> {
         sequence
     ));
     let result = (|| -> Result<(), String> {
+        // 0600 с момента создания: в конфиге токены и пароль прокси.
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&temp)
+                .map_err(|error| error.to_string())?
+        };
+        #[cfg(not(unix))]
         let mut file = fs::File::create(&temp).map_err(|error| error.to_string())?;
         file.write_all(raw.as_bytes())
             .map_err(|error| error.to_string())?;

@@ -216,9 +216,8 @@ pub fn dep_key(dep: &str) -> String {
         .file_name()
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| dep.trim().to_string());
-    name.strip_suffix(".dll")
-        .unwrap_or(&name)
-        .to_ascii_lowercase()
+    let lowered = name.to_ascii_lowercase();
+    lowered.strip_suffix(".dll").unwrap_or(&lowered).to_string()
 }
 
 #[cfg(test)]
