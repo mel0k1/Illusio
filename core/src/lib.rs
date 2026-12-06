@@ -668,6 +668,38 @@ pub extern "C" fn illusio_local_stop() -> *mut c_char {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn illusio_profile_export(raw: *const c_char) -> *mut c_char {
+    guarded(|| match config::export_profile(&read_ptr(raw)) {
+        Ok(path) => serde_json::json!({
+            "ok": true,
+            "path": path,
+        })
+        .to_string(),
+        Err(message) => serde_json::json!({
+            "ok": false,
+            "error": message,
+        })
+        .to_string(),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn illusio_profile_import(raw: *const c_char) -> *mut c_char {
+    guarded(|| match config::import_profile(&read_ptr(raw)) {
+        Ok(message) => serde_json::json!({
+            "ok": true,
+            "message": message,
+        })
+        .to_string(),
+        Err(message) => serde_json::json!({
+            "ok": false,
+            "error": message,
+        })
+        .to_string(),
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn illusio_local_status() -> *mut c_char {
     guarded(|| {
         let (running, meta) = localsrv::status();

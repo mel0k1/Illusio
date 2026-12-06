@@ -1832,6 +1832,56 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Экспорт/импорт профиля: настройки и избранное одним JSON-файлом.
+  String profileResult = '';
+  bool profileBusy = false;
+
+  Future<void> exportProfile() async {
+    if (profileBusy) {
+      return;
+    }
+    const type = XTypeGroup(label: 'JSON', extensions: ['json']);
+    final location = await getSaveLocation(
+      suggestedName: 'illusio-profile.json',
+      acceptedTypeGroups: [type],
+    );
+    if (location == null) {
+      return;
+    }
+    profileBusy = true;
+    notifyListeners();
+    final path = location.path;
+    final result = await Isolate.run(() => Core.profileExport(path));
+    profileBusy = false;
+    profileResult = result['ok'] == true
+        ? (result['path']?.toString() ?? '')
+        : (result['error']?.toString() ?? '');
+    notifyListeners();
+  }
+
+  Future<void> importProfile() async {
+    if (profileBusy) {
+      return;
+    }
+    const type = XTypeGroup(label: 'JSON', extensions: ['json']);
+    final file = await openFile(acceptedTypeGroups: [type]);
+    if (file == null) {
+      return;
+    }
+    profileBusy = true;
+    notifyListeners();
+    final path = file.path;
+    final result = await Isolate.run(() => Core.profileImport(path));
+    profileBusy = false;
+    if (result['ok'] == true) {
+      await _loadConfig();
+      profileResult = result['message']?.toString() ?? '';
+    } else {
+      profileResult = result['error']?.toString() ?? '';
+    }
+    notifyListeners();
+  }
+
   /// Порядок применения DLL-модов: перестановка внутри порядка из настроек.
   void moveDllMod(String path, int delta) {
     final name = path.split(Platform.pathSeparator).last;

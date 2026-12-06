@@ -96,6 +96,12 @@ class Core {
   static final Pointer<Utf8> Function() _localStatus = _lib
       .lookup<NativeFunction<VersionNative>>('illusio_local_status')
       .asFunction();
+  static final Pointer<Utf8> Function(Pointer<Utf8>) _profileExport = _lib
+      .lookup<NativeFunction<TakeStringNative>>('illusio_profile_export')
+      .asFunction();
+  static final Pointer<Utf8> Function(Pointer<Utf8>) _profileImport = _lib
+      .lookup<NativeFunction<TakeStringNative>>('illusio_profile_import')
+      .asFunction();
   static final Pointer<Utf8> Function() _modsDir = _lib
       .lookup<NativeFunction<VersionNative>>('illusio_mods_dir')
       .asFunction();
@@ -246,6 +252,12 @@ class Core {
   static Map<String, dynamic> localStop() => _run(_localStop);
 
   static Map<String, dynamic> localStatus() => _run(_localStatus);
+
+  static Map<String, dynamic> profileExport(String path) =>
+      _withString(path, _profileExport);
+
+  static Map<String, dynamic> profileImport(String path) =>
+      _withString(path, _profileImport);
 
   static Map<String, dynamic> modsDir() => _run(_modsDir);
 

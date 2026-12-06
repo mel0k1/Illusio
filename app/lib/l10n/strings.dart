@@ -581,6 +581,13 @@ class S {
   String get localEmpty => ru
       ? 'Папка local-servers пуста — положите туда сборку Content.Server'
       : 'The local-servers folder is empty — put a Content.Server build there';
+  String get profileHint => ru
+      ? 'Профиль — настройки и избранное одним JSON-файлом; импорт замещает текущие настройки'
+      : 'A profile is settings and favorites in one JSON file; import replaces current settings';
+  String get profileExportLabel =>
+      ru ? 'Экспорт профиля' : 'Export profile';
+  String get profileImportLabel =>
+      ru ? 'Импорт профиля' : 'Import profile';
   String resPackTarget(String target) =>
       ru ? 'форк: $target' : 'target: $target';
   String resPackFiles(int count) => ru

@@ -426,6 +426,59 @@ pub fn save(config: &Config) -> Result<(), String> {
     }
 }
 
+pub const PROFILE_KIND: &str = "illusio-profile";
+
+/// Разбор профиля: файл экспорта с секцией config или голый config.json.
+fn profile_config_from_value(value: &serde_json::Value) -> Result<Config, String> {
+    let config_value = if value.get("kind").and_then(|kind| kind.as_str()) == Some(PROFILE_KIND) {
+        value
+            .get("config")
+            .cloned()
+            .ok_or_else(|| "в профиле нет секции config".to_string())?
+    } else {
+        value.clone()
+    };
+    serde_json::from_value(config_value).map_err(|error| format!("битый профиль: {error}"))
+}
+
+/// Экспорт профиля: настройки и избранное одним JSON-файлом (как ProfileStore у WizardLauncher).
+pub fn export_profile(path_raw: &str) -> Result<String, String> {
+    let path = PathBuf::from(path_raw.trim());
+    if path.as_os_str().is_empty() {
+        return Err("путь экспорта не задан".into());
+    }
+    let config = load()?;
+    let exported_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "kind": PROFILE_KIND,
+        "version": 1,
+        "exported_at": exported_at,
+        "config": config,
+    });
+    let body = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
+    fs::write(&path, body).map_err(|error| format!("не удалось записать файл: {error}"))?;
+    Ok(path.display().to_string())
+}
+
+/// Импорт профиля: настройки замещаются целиком, недостающие поля — значения по умолчанию.
+pub fn import_profile(path_raw: &str) -> Result<String, String> {
+    let path = PathBuf::from(path_raw.trim());
+    let body =
+        fs::read_to_string(&path).map_err(|error| format!("не удалось прочитать файл: {error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|error| format!("битый JSON: {error}"))?;
+    let config = profile_config_from_value(&value)?;
+    let favorites = config.favorites.len();
+    save(&config)?;
+    Ok(format!(
+        "профиль загружен: избранное {favorites}, хабы {}",
+        config.hubs.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,5 +657,37 @@ mod tests {
         assert!(empty.card_map);
         assert!(empty.card_preset);
         assert!(empty.card_round);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn parses_profile_export() {
+        let raw = r#"{"kind":"illusio-profile","version":1,"exported_at":1,"config":{"hubs":["https://hub.example.com/"],"guest_username":"Гость","favorites":[{"name":"Wormix","url":"ss14://wormix14.site","raised":7}]}}"#;
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let config = profile_config_from_value(&value).unwrap();
+        assert_eq!(config.guest_username, "Гость");
+        assert_eq!(config.favorites.len(), 1);
+        assert_eq!(config.hubs.len(), 1);
+    }
+
+    #[test]
+    fn accepts_bare_config_json() {
+        let raw = r#"{"guest_username":"Вася"}"#;
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let config = profile_config_from_value(&value).unwrap();
+        assert_eq!(config.guest_username, "Вася");
+    }
+
+    #[test]
+    fn rejects_broken_profiles() {
+        let no_config: serde_json::Value =
+            serde_json::from_str(r#"{"kind":"illusio-profile","version":1}"#).unwrap();
+        assert!(profile_config_from_value(&no_config).is_err());
+        let wrong_types: serde_json::Value = serde_json::from_str(r#"{"favorites": 5}"#).unwrap();
+        assert!(profile_config_from_value(&wrong_types).is_err());
     }
 }

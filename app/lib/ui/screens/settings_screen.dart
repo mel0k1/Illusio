@@ -1121,6 +1121,42 @@ class _SettingsScreenState extends State<SettingsScreen>
                 value: controller.modLogs,
                 onChanged: controller.setModLogs,
               ),
+              const SizedBox(height: 12),
+              Text(
+                s.profileHint,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: controller.profileBusy
+                        ? null
+                        : controller.exportProfile,
+                    icon: const Icon(Icons.ios_share, size: 18),
+                    label: Text(s.profileExportLabel),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: controller.profileBusy
+                        ? null
+                        : controller.importProfile,
+                    icon: const Icon(Icons.file_upload_outlined, size: 18),
+                    label: Text(s.profileImportLabel),
+                  ),
+                ],
+              ),
+              if (controller.profileResult.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  controller.profileResult,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.primary,
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               TextField(
                 controller: _catalogUrl,
