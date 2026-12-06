@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -30,7 +30,7 @@ fn merge_tags(primary: Vec<String>, extra: Vec<String>) -> Vec<String> {
     merged
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HubServer {
     #[serde(default)]
     pub address: String,
@@ -408,6 +408,79 @@ pub fn fetch_servers(hub: &str) -> Result<Vec<HubServer>, String> {
     fetch_hub_servers(hub)
 }
 
+/// TTL «свежести» кэша списка серверов: старше — в офлайн-режиме помечаем устаревшим.
+const SERVER_CACHE_STALE_AFTER_SECS: u64 = 12 * 60 * 60;
+
+fn server_cache_path() -> Option<std::path::PathBuf> {
+    crate::config::config_dir().map(|dir| dir.join("server_cache.json"))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs())
+        .unwrap_or(0)
+}
+
+fn save_server_cache_at(path: &std::path::Path, servers: &[HubServer]) {
+    let payload = serde_json::json!({
+        "savedAt": unix_now(),
+        "servers": servers,
+    });
+    if std::fs::create_dir_all(path.parent().unwrap_or(path)).is_ok() {
+        let _ = std::fs::write(path, payload.to_string());
+    }
+}
+
+fn load_server_cache_at(path: &std::path::Path) -> Option<(Vec<HubServer>, u64)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    let saved_at = value.get("savedAt").and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let servers: Vec<HubServer> =
+        serde_json::from_value(value.get("servers").cloned().unwrap_or_default()).ok()?;
+    Some((servers, saved_at))
+}
+
+fn save_server_cache(servers: &[HubServer]) {
+    if let Some(path) = server_cache_path() {
+        save_server_cache_at(&path, servers);
+    }
+}
+
+fn cache_age_minutes(saved_at: u64) -> u64 {
+    unix_now().saturating_sub(saved_at) / 60
+}
+
+fn offline_notice(saved_at: u64) -> String {
+    let age = cache_age_minutes(saved_at);
+    let stale = unix_now().saturating_sub(saved_at) > SERVER_CACHE_STALE_AFTER_SECS;
+    if stale {
+        format!(
+            "офлайн-режим: показан кэш списка серверов, возраст {} мин (кэш устарел)",
+            age
+        )
+    } else {
+        format!(
+            "офлайн-режим: показан кэш списка серверов, возраст {} мин",
+            age
+        )
+    }
+}
+
+/// Офлайн-режим: все хабы недоступны — показываем последний успешный список
+/// с пометкой возраста (как ServerListCache у официального лаунчера).
+fn offline_from_cache(warnings: Vec<String>) -> Result<(Vec<HubServer>, Vec<String>), String> {
+    let cache = server_cache_path().and_then(|path| load_server_cache_at(&path));
+    match cache {
+        Some((servers, saved_at)) if !servers.is_empty() => {
+            let mut notices = vec![offline_notice(saved_at)];
+            notices.extend(warnings);
+            Ok((servers, notices))
+        }
+        _ => Err(warnings.join("; ")),
+    }
+}
+
 pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<String>), String> {
     let mut jobs: Vec<(String, String)> = vec![(DEFAULT_HUB_URL.to_string(), String::new())];
     for hub in hubs {
@@ -461,7 +534,7 @@ pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<Strin
         if warnings.is_empty() {
             return Ok((merged, warnings));
         }
-        return Err(warnings.join("; "));
+        return offline_from_cache(warnings);
     }
     merged.sort_by(|left, right| {
         right
@@ -469,6 +542,7 @@ pub fn fetch_servers_multi(hubs: &[String]) -> Result<(Vec<HubServer>, Vec<Strin
             .cmp(&left.players)
             .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
     });
+    save_server_cache(&merged);
     Ok((merged, warnings))
 }
 
@@ -807,5 +881,71 @@ mod tests {
         record_hub_success("https://stats.example/");
         assert_eq!(successful_requests("https://stats.example/"), 2);
         assert_eq!(successful_requests("https://stats.example/2/"), 0);
+    }
+
+    #[test]
+    fn server_cache_roundtrip() {
+        let dir = std::env::temp_dir().join(format!(
+            "illusio-cache-test-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let path = dir.join("server_cache.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(load_server_cache_at(&path).is_none());
+
+        let servers = vec![HubServer {
+            address: "ss14://a.example".into(),
+            name: "A".into(),
+            players: 3,
+            ..Default::default()
+        }];
+        save_server_cache_at(&path, &servers);
+        let (loaded, saved_at) = load_server_cache_at(&path).unwrap();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "A");
+        assert_eq!(loaded[0].players, 3);
+        assert!(saved_at <= unix_now());
+        assert_eq!(cache_age_minutes(saved_at), 0);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn server_cache_rejects_corrupt_and_wrong_shape() {
+        let dir = std::env::temp_dir().join(format!(
+            "illusio-cache-test-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server_cache.json");
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(load_server_cache_at(&path).is_none());
+
+        std::fs::write(&path, r#"{"savedAt":1,"servers":"мусор"}"#).unwrap();
+        assert!(load_server_cache_at(&path).is_none());
+
+        std::fs::write(&path, r#"{"servers":[]}"#).unwrap();
+        let (loaded, saved_at) = load_server_cache_at(&path).unwrap();
+        assert!(loaded.is_empty());
+        assert_eq!(saved_at, 0);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn offline_notice_reports_age_and_staleness() {
+        let now = unix_now();
+        let fresh = offline_notice(now);
+        assert!(fresh.contains("возраст 0 мин"));
+        assert!(!fresh.contains("устарел"));
+        let stale = offline_notice(now - (SERVER_CACHE_STALE_AFTER_SECS + 3600));
+        assert!(stale.contains("возраст"));
+        assert!(stale.contains("устарел"));
     }
 }

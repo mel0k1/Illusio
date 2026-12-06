@@ -159,6 +159,7 @@ class AppController extends ChangeNotifier {
   List<HubServer> hubServers = [];
   bool hubLoading = false;
   String hubError = '';
+  String hubNotice = '';
   Map<String, ServerPing> pings = {};
 
   bool loginBusy = false;
@@ -1105,6 +1106,7 @@ class AppController extends ChangeNotifier {
     }
     hubLoading = true;
     hubError = '';
+    hubNotice = '';
     notifyListeners();
     final payload = jsonEncode(hubs);
     final result = await Isolate.run(() => Core.fetchServers(payload));
@@ -1121,6 +1123,8 @@ class AppController extends ChangeNotifier {
         }
         return left.name.toLowerCase().compareTo(right.name.toLowerCase());
       });
+      final warnings = (result['warnings'] as List?) ?? const [];
+      hubNotice = warnings.isNotEmpty ? warnings.first.toString() : '';
       notifyListeners();
       _pingVisible();
     } else {
