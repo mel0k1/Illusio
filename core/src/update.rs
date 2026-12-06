@@ -702,7 +702,7 @@ pub fn apply(archive: &Path) -> Result<(), String> {
             .parent()
             .ok_or_else(|| "не удалось определить каталог установки".to_string())?
             .to_path_buf();
-        let extracted = script_dir().join("files");
+        let extracted = script_dir()?.join("files");
         return apply_windows(archive, &extracted, &install, &exe);
     }
     #[cfg(target_os = "macos")]
@@ -718,7 +718,7 @@ pub fn apply(archive: &Path) -> Result<(), String> {
             .parent()
             .ok_or_else(|| "не удалось определить каталог приложения".to_string())?
             .to_path_buf();
-        let extracted = script_dir().join("files");
+        let extracted = script_dir()?.join("files");
         return apply_macos(archive, &extracted, &app_dir, &app_path);
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
