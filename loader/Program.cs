@@ -86,8 +86,10 @@ internal static class Subverters
                 if (assembly == null)
                     continue;
 
-                Hidesey.TrackMod(assembly);
                 _initMod.Invoke(__instance, new object?[] { assembly });
+                // Скрытие включаем после InitMod: поиск точек входа идёт через GetTypes,
+                // спрятанные типы мод не даёт найти.
+                Hidesey.TrackMod(assembly);
                 Console.WriteLine($"[ILLUSIO-SUBVERT] загружен {Path.GetFileName(path)}");
                 ModLog.Record($"subverter: {Path.GetFileName(path)}");
             }
@@ -104,6 +106,10 @@ internal static class Subverters
                         Path.GetFileName(path)))
                 {
                     Console.WriteLine($"[ILLUSIO-SUBVERT] {Path.GetFileName(path)}: legacy тоже не применился");
+                }
+                if (assembly != null)
+                {
+                    Hidesey.TrackMod(assembly);
                 }
             }
         }
@@ -232,8 +238,10 @@ internal static class ResourcePacks
             var swapped = false;
             for (var index = 0; index < pending.Count; index++)
             {
+                // ResPath канонический со слэшами, пути из Directory.GetFiles на Windows с обратными.
+                var osPath = pending[index].Replace('\\', '/');
                 if (canonPath.Length == 0 ||
-                    !pending[index].EndsWith(canonPath, StringComparison.OrdinalIgnoreCase))
+                    !osPath.EndsWith(canonPath, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -389,20 +397,35 @@ internal static class BuiltInPatches
     public static void Apply(Harmony harmony)
     {
         Applied.Clear();
-        PatchHwid(harmony);
+        // Изолируем каждый фикс: неудача одного не должна ронять остальные.
+        GuardPatch("hwid", () => PatchHwid(harmony));
         if (Flag("ILLUSIO_PATCH_RPC"))
-            PatchRpc(harmony);
+            GuardPatch("rpc", () => PatchRpc(harmony));
         else if (Flag("ILLUSIO_RPC_FAKE"))
-            PatchRpcFake(harmony);
+            GuardPatch("rpc fake", () => PatchRpcFake(harmony));
         if (Flag("ILLUSIO_PATCH_JAM_DIALS"))
-            PatchJamDials(harmony);
+            GuardPatch("jam dials", () => PatchJamDials(harmony));
         if (Flag("ILLUSIO_PATCH_BLACKHOLE"))
-            PatchBlackhole(harmony);
+            GuardPatch("blackhole", () => PatchBlackhole(harmony));
         if (Flag("ILLUSIO_FLYI"))
-            PatchFlyi(harmony);
+            GuardPatch("flyi", () => PatchFlyi(harmony));
 
         if (Applied.Count > 0)
             ModLog.Record($"builtin: {string.Join(", ", Applied)}");
+    }
+
+    private static void GuardPatch(string name, Action apply)
+    {
+        try
+        {
+            apply();
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(
+                $"[ILLUSIO] builtin {name}: {e.InnerException?.Message ?? e.Message}");
+            ModLog.Record($"builtin failed: {name}: {e.InnerException?.Message ?? e.Message}");
+        }
     }
 
     private static void Mark(string name)
@@ -612,7 +635,7 @@ internal static class BuiltInPatches
 
     private static void HwidPostfix(ref byte[] __result)
     {
-        if (__result.Length <= 1)
+        if (__result == null || __result.Length <= 1)
             return;
 
         var mode = (Envsey.Get("ILLUSIO_HWID_MODE") ?? "").Trim().ToLowerInvariant();
@@ -783,10 +806,14 @@ internal class Program
     private bool TryOpenAssemblyOnce(string name, HashSet<string> opened, out Assembly? assembly)
     {
         assembly = null;
-        if (!opened.Add(name))
+        if (opened.Contains(name))
             return true;
 
-        return TryOpenAssembly(name, out assembly);
+        if (!TryOpenAssembly(name, out assembly))
+            return false;
+
+        opened.Add(name);
+        return true;
     }
 
     /// <summary>
@@ -1371,6 +1398,8 @@ internal class Program
     internal static int Main(string[] args)
     {
         Envsey.Capture();
+        // Записи в журнал идут всё время работы игры, дописываем при выходе.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => ModLog.Flush();
 
         if (args.Length >= 2 && args[0] == "scan-mods")
         {

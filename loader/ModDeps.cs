@@ -41,6 +41,8 @@ internal static class ModDeps
         try
         {
             var assembly = Assembly.LoadFrom(path);
+            // Зависимость принадлежит моду, прячем вместе с ним.
+            Hidesey.TrackMod(assembly);
             Console.WriteLine($"[ILLUSIO-MODS] зависимость {name} ← {path}");
             return assembly;
         }
