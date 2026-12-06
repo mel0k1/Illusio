@@ -122,6 +122,35 @@ void main() {
     expect(game.isGameMod, isTrue);
   });
 
+  test('mod entry carries manifest metadata', () {
+    final mod = ModEntry.fromMap({
+      'file_name': 'full.dll',
+      'path': '/data/compat/full/full.dll',
+      'kind': 'dll',
+      'id': 'full-mod',
+      'author': 'nick',
+      'engine': '>=250.0',
+      'fork': 'wizards-den',
+      'deps': ['Dep.dll'],
+      'missing': ['Ghost.dll'],
+    });
+    expect(mod.modId, 'full-mod');
+    expect(mod.author, 'nick');
+    expect(mod.engine, '>=250.0');
+    expect(mod.fork, 'wizards-den');
+    expect(mod.deps, ['Dep.dll']);
+    expect(mod.missing, ['Ghost.dll']);
+    expect(mod.hasManifest, isTrue);
+
+    final plain = ModEntry.fromMap({
+      'file_name': 'plain.dll',
+      'path': '/data/mods/plain.dll',
+      'kind': 'dll',
+    });
+    expect(plain.hasManifest, isFalse);
+    expect(plain.missing, isEmpty);
+  });
+
   test('server tags infer from name', () {
     final server = HubServer.fromMap({
       'address': 'ss14://example.com',

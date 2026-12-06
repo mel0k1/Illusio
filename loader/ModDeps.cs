@@ -60,6 +60,12 @@ internal static class ModDeps
         }
     }
 
+    /// <summary>Есть ли DLL с таким именем в каталогах поиска (mods + compat).</summary>
+    public static bool KnowsFile(string file)
+    {
+        return Find(file) != null;
+    }
+
     private static Dictionary<string, string> BuildIndex()
     {
         var index = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

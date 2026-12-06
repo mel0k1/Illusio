@@ -110,9 +110,12 @@ class _ModsScreenState extends State<ModsScreen> {
                 for (final mod in zips) ...[
                   _ModTile(
                     mod: mod,
-                    title: mod.fileName,
-                    subtitle:
-                        '${mod.sizeLabel(s)} · ${controller.modsEnabled.contains(mod.fileName) ? s.modEnabled : s.modDisabled}',
+                    title: mod.name.isEmpty ? mod.fileName : mod.name,
+                    subtitle: _zipSubtitle(
+                      s,
+                      mod,
+                      controller.modsEnabled.contains(mod.fileName),
+                    ),
                     enabled: controller.modsEnabled.contains(mod.fileName),
                     controller: controller,
                     onToggle: () => controller.toggleMod(mod.fileName),
@@ -179,16 +182,14 @@ class _ModsScreenState extends State<ModsScreen> {
   }
 
   String _dllSubtitle(S s, ModEntry mod, bool enabled) {
-    final parts = <String?>[];
-    if (mod.preload) {
-      parts.add(s.preloadBadge);
-    }
-    if (mod.version.isNotEmpty) {
-      parts.add('v${mod.version}');
-    }
-    parts.add(mod.sizeLabel(s));
-    parts.add(mod.name.isEmpty ? s.dllNoMarker : null);
-    parts.add(enabled ? s.modEnabled : s.modDisabled);
+    final parts = <String?>[
+      _manifestParts(s, mod),
+      if (mod.preload) s.preloadBadge,
+      if (mod.version.isNotEmpty) 'v${mod.version}',
+      mod.sizeLabel(s),
+      if (mod.name.isEmpty) s.dllNoMarker,
+      enabled ? s.modEnabled : s.modDisabled,
+    ];
     return parts
         .where((value) => value != null && value.isNotEmpty)
         .join(' · ');
@@ -196,7 +197,38 @@ class _ModsScreenState extends State<ModsScreen> {
 
   String _gameSubtitle(S s, ModEntry mod, bool enabled) {
     final parts = <String?>[
+      _manifestParts(s, mod),
       s.gameModLabel,
+      if (mod.version.isNotEmpty) 'v${mod.version}',
+      mod.sizeLabel(s),
+      enabled ? s.modEnabled : s.modDisabled,
+    ];
+    return parts
+        .where((value) => value != null && value.isNotEmpty)
+        .join(' · ');
+  }
+
+  /// Автор, целевые форк/движок и отсутствие зависимостей из манифеста мода.
+  String _manifestParts(S s, ModEntry mod) {
+    final parts = <String>[];
+    if (mod.author.isNotEmpty) {
+      parts.add('@${mod.author}');
+    }
+    if (mod.engine.isNotEmpty) {
+      parts.add('${s.engineWord} ${mod.engine}');
+    }
+    if (mod.fork.isNotEmpty) {
+      parts.add('${s.forkWord} ${mod.fork}');
+    }
+    if (mod.missing.isNotEmpty) {
+      parts.add(s.missingDeps(mod.missing.join(', ')));
+    }
+    return parts.join(' · ');
+  }
+
+  String _zipSubtitle(S s, ModEntry mod, bool enabled) {
+    final parts = <String?>[
+      if (mod.author.isNotEmpty) '@${mod.author}',
       if (mod.version.isNotEmpty) 'v${mod.version}',
       mod.sizeLabel(s),
       enabled ? s.modEnabled : s.modDisabled,

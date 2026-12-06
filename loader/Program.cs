@@ -23,7 +23,9 @@ internal sealed record ModInfo(
     Type? Marker,
     string Name,
     string Description,
-    bool Preload);
+    bool Preload,
+    string Id = "",
+    IReadOnlyList<string>? Deps = null);
 
 internal static class Subverters
 {
@@ -853,11 +855,13 @@ internal class Program
 
     private void ApplyMods(IReadOnlyList<(ZipFileApi Api, ZipArchive Archive)> overlays)
     {
+        LogSkippedMods();
+
         var paths = ParsePathList(Envsey.Get(ModsEnv));
         if (paths.Count == 0)
             return;
 
-        var mods = LoadModAssemblies(paths);
+        var mods = OrderByDependencies(LoadModAssemblies(paths));
         if (mods.Count == 0)
             return;
 
@@ -868,6 +872,79 @@ internal class Program
         var failed = ApplyModList(rest, harmony);
         if (failed.Count > 0)
             StartContentPatchThread(failed, harmony, overlays);
+    }
+
+    private const string SkippedEnv = "ILLUSIO_SKIPPED_MODS";
+
+    /// <summary>Моды, отбракованные ядром по констрейнтам манифеста (движок/форк).</summary>
+    private static void LogSkippedMods()
+    {
+        var raw = Envsey.Get(SkippedEnv);
+        if (string.IsNullOrWhiteSpace(raw))
+            return;
+
+        foreach (var part in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var cut = part.IndexOf('=');
+            if (cut <= 0)
+                continue;
+            var file = part[..cut];
+            var reason = part[(cut + 1)..];
+            ModLog.Record($"skipped: {file} — несовместимо ({reason})");
+        }
+    }
+
+    /// <summary>Стабильная сортировка: манифест-зависимости применяются раньше зависимых модов.</summary>
+    private static List<ModInfo> OrderByDependencies(List<ModInfo> mods)
+    {
+        var known = mods
+            .SelectMany(mod =>
+            {
+                var stem = ModManifest.DependencyKey(Path.GetFileName(mod.Path));
+                var id = mod.Id.Trim().ToLowerInvariant();
+                return new[] { stem, id };
+            })
+            .Where(key => key.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var placed = new List<ModInfo>();
+        var placedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new List<ModInfo>(mods);
+        while (pending.Count > 0)
+        {
+            var index = pending.FindIndex(mod =>
+                DepsOf(mod).All(dep => Satisfied(dep, known, placedKeys)));
+            if (index < 0)
+            {
+                var stalled = pending[0];
+                ModLog.Record($"deps: {stalled.Name}: цикл или ненайденная зависимость, порядок по умолчанию");
+                index = 0;
+            }
+
+            var chosen = pending[index];
+            pending.RemoveAt(index);
+            placed.Add(chosen);
+            placedKeys.Add(ModManifest.DependencyKey(Path.GetFileName(chosen.Path)));
+            if (chosen.Id.Trim().Length > 0)
+                placedKeys.Add(chosen.Id.Trim().ToLowerInvariant());
+        }
+
+        return placed;
+    }
+
+    private static IReadOnlyList<string> DepsOf(ModInfo mod)
+    {
+        return mod.Deps ?? Array.Empty<string>();
+    }
+
+    private static bool Satisfied(string dependency, HashSet<string> knownSet, HashSet<string> placedKeys)
+    {
+        var key = ModManifest.DependencyKey(dependency);
+        if (key.Length == 0)
+            return true;
+        if (!knownSet.Contains(key))
+            return true;
+        return placedKeys.Contains(key);
     }
 
     private static List<string> ParsePathList(string? raw)
@@ -896,15 +973,18 @@ internal class Program
 
                 Hidesey.TrackMod(assembly);
                 var marker = FindMarker(assembly);
-                var name = ReadMarkerString(marker, "Name");
-                var description = ReadMarkerString(marker, "Description");
-                var preload = ReadMarkerBool(marker, "Preload");
+                var manifest = ModManifest.Load(path);
+                var name = Pick(manifest?.Name, ReadMarkerString(marker, "Name"));
+                var description = Pick(manifest?.Description, ReadMarkerString(marker, "Description"));
+                var preload = manifest?.Preload ?? ReadMarkerBool(marker, "Preload");
+                var id = manifest?.Id.Trim() ?? "";
+                var deps = manifest?.Dependencies ?? new List<string>();
                 var displayName = string.IsNullOrWhiteSpace(name)
                     ? Path.GetFileNameWithoutExtension(path)
                     : name;
                 Console.WriteLine($"[ILLUSIO-MODS] загружен {displayName} ({Path.GetFileName(path)})");
                 ModLog.Record($"mod: {displayName} ({path})");
-                result.Add(new ModInfo(path, assembly, marker, displayName, description ?? "", preload));
+                result.Add(new ModInfo(path, assembly, marker, displayName, description ?? "", preload, id, deps));
             }
             catch (Exception e)
             {
@@ -912,7 +992,45 @@ internal class Program
             }
         }
 
+        LogMissingDependencies(result);
         return result;
+    }
+
+    private static string? Pick(string? manifest, string? marker)
+    {
+        if (!string.IsNullOrWhiteSpace(manifest))
+            return manifest;
+        if (!string.IsNullOrWhiteSpace(marker))
+            return marker;
+        return null;
+    }
+
+    /// <summary>Зависимости, которых нет ни среди модов запуска, ни в каталогах поиска.</summary>
+    private static void LogMissingDependencies(List<ModInfo> mods)
+    {
+        var known = mods
+            .SelectMany(mod =>
+            {
+                var stem = ModManifest.DependencyKey(Path.GetFileName(mod.Path));
+                var id = mod.Id.Trim().ToLowerInvariant();
+                return new[] { stem, id };
+            })
+            .Where(key => key.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var mod in mods)
+        {
+            foreach (var dep in DepsOf(mod))
+            {
+                var key = ModManifest.DependencyKey(dep);
+                if (key.Length == 0 || known.Contains(key))
+                    continue;
+                var file = ModManifest.DependencyFile(dep);
+                if (file.Length > 0 && ModDeps.KnowsFile(file))
+                    continue;
+                ModLog.Record($"deps: {mod.Name}: нет зависимости {dep}");
+            }
+        }
     }
 
     private static string? ReadMarkerString(Type? marker, string field)
@@ -1068,35 +1186,33 @@ internal class Program
                 var assembly = context.LoadFromStream(stream);
                 var type = FindMarker(assembly);
                 var version = assembly.GetName().Version?.ToString() ?? "";
+                var manifest = ModManifest.Load(dll);
                 if (type == null)
                 {
                     var legacy = LegacyMods.NeedsHarmony(dll);
-                    results.Add(new
-                    {
-                        file = Path.GetFileName(dll),
-                        name = assembly.GetName().Name ?? "",
-                        description = "",
-                        version,
-                        preload = false,
-                        game = !legacy,
+                    results.Add(Row(
+                        Path.GetFileName(dll),
+                        Pick(manifest?.Name, assembly.GetName().Name) ?? "",
+                        manifest?.Description ?? "",
+                        Pick(manifest?.Version, version) ?? "",
+                        manifest?.Preload ?? false,
+                        !legacy,
                         legacy,
-                    });
+                        manifest,
+                        manifest?.Author ?? ""));
                     continue;
                 }
 
-                var name = ReadMarkerString(type, "Name") ?? "";
-                var description = ReadMarkerString(type, "Description") ?? "";
-                var preload = ReadMarkerBool(type, "Preload");
-                results.Add(new
-                {
-                    file = Path.GetFileName(dll),
-                    name,
-                    description,
-                    version,
-                    preload,
-                    game = false,
-                    legacy = false,
-                });
+                results.Add(Row(
+                    Path.GetFileName(dll),
+                    Pick(manifest?.Name, ReadMarkerString(type, "Name")) ?? "",
+                    Pick(manifest?.Description, ReadMarkerString(type, "Description")) ?? "",
+                    Pick(manifest?.Version, version) ?? "",
+                    manifest?.Preload ?? ReadMarkerBool(type, "Preload"),
+                    game: false,
+                    legacy: false,
+                    manifest,
+                    Pick(manifest?.Author, ReadMarkerString(type, "Author")) ?? ""));
             }
             catch (Exception e)
             {
@@ -1112,6 +1228,35 @@ internal class Program
             results,
             new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
         return 0;
+    }
+
+    private static object Row(
+        string file,
+        string name,
+        string description,
+        string version,
+        bool preload,
+        bool game,
+        bool legacy,
+        ModManifest? manifest,
+        string author)
+    {
+        return new
+        {
+            file,
+            name,
+            description,
+            version,
+            preload,
+            game,
+            legacy,
+            id = manifest?.Id ?? "",
+            author,
+            engine = manifest?.Engine ?? "",
+            fork = manifest?.Fork ?? "",
+            dependencies = manifest?.Dependencies ?? new List<string>(),
+            manifest = manifest != null,
+        };
     }
 
     private static List<(ZipFileApi Api, ZipArchive Archive)> ParseOverlayZips(string raw)

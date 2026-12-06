@@ -511,8 +511,8 @@ class S {
       ? 'Игровые моды без класса IllusioMod подгружаются через ModLoader движка — как моды самого сервера. Они видят игровые системы и не нуждаются в Harmony.'
       : 'Game mods without an IllusioMod class are sideloaded through the engine ModLoader — just like server-side mods. They see game systems and do not need Harmony.';
   String get compatHowText => ru
-      ? 'Старые моды можно держать в каталоге совместимости (вкладка «Совместимость» в настройках): файлы или папки с зависимостями, режим загрузки определится сам.'
-      : 'Old mods can live in the compatibility directory (the Compatibility tab in settings): files or folders with dependencies, the load mode is detected automatically.';
+      ? 'Старые моды можно держать в каталоге совместимости (вкладка «Совместимость» в настройках): файлы или папки с зависимостями, режим загрузки определится сам. Рядом с DLL или в корне ZIP можно положить illusio.json — имя, версия, автор, зависимости и целевой форк/движок.'
+      : 'Old mods can live in the compatibility directory (the Compatibility tab in settings): files or folders with dependencies, the load mode is detected automatically. An illusio.json next to the DLL or at the ZIP root declares the name, version, author, dependencies and target fork/engine.';
   String get respackHowText => ru
       ? 'Ресурс-паки — папки с meta.json (поля Name, Description, Target) и файлами, повторяющими пути контента: /Textures, /Audio и так далее. Включённые файлы подменяют оригиналы по путям.'
       : 'Resource packs are folders with a meta.json (Name, Description, Target fields) and files mirroring content paths: /Textures, /Audio and so on. Enabled files replace the originals by path.';
@@ -540,6 +540,11 @@ class S {
       : 'no IllusioMod class — will be sideloaded as a game mod';
   String get preloadBadge => ru ? 'препатч' : 'preload';
   String get gameModLabel => ru ? 'игровой мод' : 'game mod';
+  String get engineWord => ru ? 'движок' : 'engine';
+  String get forkWord => ru ? 'форк' : 'fork';
+  String missingDeps(String names) => ru
+      ? 'нет зависимостей: $names'
+      : 'missing dependencies: $names';
   String resPackTarget(String target) =>
       ru ? 'форк: $target' : 'target: $target';
   String resPackFiles(int count) => ru

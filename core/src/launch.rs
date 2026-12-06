@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -320,6 +320,45 @@ fn clean_list(values: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Отбраковка DLL по манифесту: констрейнты движка/форка против целевой сборки.
+/// Мод без манифеста остаётся; неизвестная сборка (пустые версия/форк) не отбраковывает.
+fn gate_by_manifest(
+    paths: &[String],
+    engine_version: &str,
+    fork_id: &str,
+) -> (Vec<String>, Vec<(String, String)>) {
+    let mut kept = Vec::new();
+    let mut skipped = Vec::new();
+    for path in paths {
+        let Some((manifest, _)) = crate::manifest::manifest_for_dll(Path::new(path)) else {
+            kept.push(path.clone());
+            continue;
+        };
+        let engine_ok = crate::manifest::engine_ok(&manifest.engine, engine_version);
+        let fork_ok = crate::manifest::fork_ok(&manifest.fork, fork_id);
+        if engine_ok && fork_ok {
+            kept.push(path.clone());
+            continue;
+        }
+        let file = Path::new(path)
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+        let mut reason = String::new();
+        if !engine_ok {
+            reason.push_str(&format!("engine {}", manifest.engine.trim()));
+        }
+        if !fork_ok {
+            if !reason.is_empty() {
+                reason.push_str(", ");
+            }
+            reason.push_str(&format!("fork {}", manifest.fork.trim()));
+        }
+        skipped.push((file, reason));
+    }
+    (kept, skipped)
+}
+
 pub fn build_env(spec: &LaunchSpec) -> Vec<(String, String)> {
     let mut env = Vec::new();
     if spec.throw_patch_fail {
@@ -360,13 +399,31 @@ pub fn build_env(spec: &LaunchSpec) -> Vec<(String, String)> {
     if !mods.is_empty() {
         env.push(("SS14_LOADER_OVERLAY_ZIPS".into(), mods.join(";")));
     }
-    let dlls = clean_list(&spec.mod_dlls);
+    let dlls_raw = clean_list(&spec.mod_dlls);
+    let subverters_raw = clean_list(&spec.subverters);
+    let mut skipped: Vec<(String, String)> = Vec::new();
+    let (dlls, dll_skipped) =
+        gate_by_manifest(&dlls_raw, &spec.build_engine_version, &spec.build_fork_id);
+    let (subverters, subverter_skipped) = gate_by_manifest(
+        &subverters_raw,
+        &spec.build_engine_version,
+        &spec.build_fork_id,
+    );
+    skipped.extend(dll_skipped);
+    skipped.extend(subverter_skipped);
     if !dlls.is_empty() {
         env.push(("SS14_LOADER_MOD_DLLS".into(), dlls.join(";")));
     }
-    let subverters = clean_list(&spec.subverters);
     if !subverters.is_empty() {
         env.push(("SS14_LOADER_SUBVERTERS".into(), subverters.join(";")));
+    }
+    if !skipped.is_empty() {
+        let report = skipped
+            .iter()
+            .map(|(file, reason)| format!("{file}={reason}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        env.push(("ILLUSIO_SKIPPED_MODS".into(), report));
     }
     let search_dirs = clean_list(&spec.search_dirs);
     if !search_dirs.is_empty() {
@@ -814,6 +871,85 @@ mod tests {
         };
         let env = build_env(&spec);
         assert!(!env.iter().any(|(key, _)| key == "SS14_LOADER_SEARCH_DIRS"));
+    }
+
+    #[test]
+    fn env_gates_mods_by_manifest() {
+        let dir = std::env::temp_dir().join(format!("illusio-gate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("old.dll");
+        let fresh = dir.join("fresh.dll");
+        let forked = dir.join("forked.dll");
+        fs::write(&old, "dll").unwrap();
+        fs::write(&fresh, "dll").unwrap();
+        fs::write(&forked, "dll").unwrap();
+        fs::write(
+            dir.join("old.illusio.json"),
+            r#"{"name":"Old","engine":">=999.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("forked.illusio.json"),
+            r#"{"name":"Forked","fork":"wizards-den"}"#,
+        )
+        .unwrap();
+        let dir_text = dir.display().to_string();
+        let spec = LaunchSpec {
+            auth_token: "tok".into(),
+            mod_dlls: vec![format!("{}", old.display()), fresh.display().to_string()],
+            subverters: vec![forked.display().to_string()],
+            build_engine_version: "250.4.2".into(),
+            build_fork_id: "furkeep".into(),
+            ..LaunchSpec::default()
+        };
+        let env = build_env(&spec);
+        let dlls = env
+            .iter()
+            .find(|(key, _)| key == "SS14_LOADER_MOD_DLLS")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(dlls.contains("fresh.dll"));
+        assert!(!dlls.contains("old.dll"));
+        let subverters = env
+            .iter()
+            .find(|(key, _)| key == "SS14_LOADER_SUBVERTERS")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(subverters.is_empty());
+        let report = env
+            .iter()
+            .find(|(key, _)| key == "ILLUSIO_SKIPPED_MODS")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(report.contains("old.dll=engine >=999.0"));
+        assert!(report.contains("forked.dll=fork wizards-den"));
+        assert!(!dir_text.is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn env_gates_unknown_build_keeps_mods() {
+        let dir = std::env::temp_dir().join(format!("illusio-gate2-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mod_path = dir.join("strict.dll");
+        fs::write(&mod_path, "dll").unwrap();
+        fs::write(dir.join("strict.illusio.json"), r#"{"engine":">=900"}"#).unwrap();
+        let spec = LaunchSpec {
+            auth_token: "tok".into(),
+            mod_dlls: vec![mod_path.display().to_string()],
+            build_engine_version: "".into(),
+            build_fork_id: "".into(),
+            ..LaunchSpec::default()
+        };
+        let env = build_env(&spec);
+        let dlls = env
+            .iter()
+            .find(|(key, _)| key == "SS14_LOADER_MOD_DLLS")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(dlls.contains("strict.dll"));
+        assert!(!env.iter().any(|(key, _)| key == "ILLUSIO_SKIPPED_MODS"));
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

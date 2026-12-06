@@ -163,6 +163,12 @@ class ModEntry {
     this.game = false,
     this.legacy = false,
     this.preload = false,
+    this.modId = '',
+    this.author = '',
+    this.engine = '',
+    this.fork = '',
+    this.deps = const [],
+    this.missing = const [],
   });
 
   final String fileName;
@@ -175,6 +181,12 @@ class ModEntry {
   final bool game;
   final bool legacy;
   final bool preload;
+  final String modId;
+  final String author;
+  final String engine;
+  final String fork;
+  final List<String> deps;
+  final List<String> missing;
 
   bool get isDll => kind == 'dll';
 
@@ -183,6 +195,8 @@ class ModEntry {
   bool get isLegacy => isDll && legacy;
 
   bool get hasMarker => isDll && !game && !legacy;
+
+  bool get hasManifest => modId.isNotEmpty || author.isNotEmpty || engine.isNotEmpty || fork.isNotEmpty || deps.isNotEmpty;
 
   String get modeLabelKey {
     if (isGameMod) {
@@ -217,6 +231,13 @@ class ModEntry {
       game: raw['game'] == true,
       legacy: raw['legacy'] == true,
       preload: raw['preload'] == true,
+      modId: raw['id']?.toString() ?? '',
+      author: raw['author']?.toString() ?? '',
+      engine: raw['engine']?.toString() ?? '',
+      fork: raw['fork']?.toString() ?? '',
+      deps: (raw['deps'] as List?)?.map((value) => value.toString()).toList() ?? const [],
+      missing:
+          (raw['missing'] as List?)?.map((value) => value.toString()).toList() ?? const [],
     );
   }
 

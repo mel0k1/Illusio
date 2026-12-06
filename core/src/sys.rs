@@ -3,6 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::manifest;
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ModEntry {
     pub file_name: String,
@@ -15,6 +17,12 @@ pub struct ModEntry {
     pub game: bool,
     pub legacy: bool,
     pub preload: bool,
+    pub mod_id: String,
+    pub author: String,
+    pub engine: String,
+    pub fork: String,
+    pub deps: Vec<String>,
+    pub missing: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -33,6 +41,18 @@ pub struct DllMeta {
     pub legacy: bool,
     #[serde(default)]
     pub preload: bool,
+    #[serde(default, rename = "id")]
+    pub mod_id: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub fork: String,
+    #[serde(default, rename = "dependencies")]
+    pub deps: Vec<String>,
+    #[serde(default)]
+    pub manifest: bool,
 }
 
 pub fn ensure_dir(path: &Path) -> Result<PathBuf, String> {
@@ -143,7 +163,7 @@ pub fn scan_mods(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, Stri
         let meta = metadata
             .iter()
             .find(|meta| meta.file_name.eq_ignore_ascii_case(&name));
-        mods.push(ModEntry {
+        let mut entry = ModEntry {
             file_name: name,
             path: path.display().to_string(),
             size,
@@ -163,7 +183,36 @@ pub fn scan_mods(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, Stri
             game: meta.map(|meta| meta.game).unwrap_or(false),
             legacy: meta.map(|meta| meta.legacy).unwrap_or(false),
             preload: meta.map(|meta| meta.preload).unwrap_or(false),
-        });
+            mod_id: meta
+                .map(|meta| meta.mod_id.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default(),
+            author: meta
+                .map(|meta| meta.author.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default(),
+            engine: meta
+                .map(|meta| meta.engine.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default(),
+            fork: meta
+                .map(|meta| meta.fork.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_default(),
+            deps: meta
+                .map(|meta| meta.deps.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|value| !value.trim().is_empty())
+                .collect(),
+            missing: Vec::new(),
+        };
+        if kind == "zip" {
+            if let Some(manifest_meta) = manifest::zip_manifest(&path) {
+                apply_manifest(&mut entry, &manifest_meta);
+            }
+        }
+        mods.push(entry);
     }
     mods.sort_by(|left, right| left.file_name.cmp(&right.file_name));
     Ok(mods)
@@ -186,6 +235,88 @@ pub fn scan_compat(dir: &Path, metadata: &[DllMeta]) -> Result<Vec<ModEntry>, St
     }
     mods.sort_by(|left, right| left.file_name.cmp(&right.file_name));
     Ok(mods)
+}
+
+fn apply_manifest(entry: &mut ModEntry, value: &manifest::ModManifest) {
+    let override_field = |field: &mut String, value: &str| {
+        if !value.trim().is_empty() {
+            *field = value.trim().to_string();
+        }
+    };
+    override_field(&mut entry.name, &value.name);
+    override_field(&mut entry.description, &value.description);
+    override_field(&mut entry.version, &value.version);
+    override_field(&mut entry.author, &value.author);
+    override_field(&mut entry.mod_id, &value.id);
+    override_field(&mut entry.engine, &value.engine);
+    override_field(&mut entry.fork, &value.fork);
+    if entry.deps.is_empty() && !value.deps.is_empty() {
+        entry.deps = value
+            .deps
+            .iter()
+            .filter(|dep| !dep.trim().is_empty())
+            .map(|dep| dep.trim().to_string())
+            .collect();
+    }
+    if let Some(preload) = value.preload() {
+        entry.preload = preload;
+    }
+}
+
+/// Заполняет `missing`: зависимости, которых нет среди других DLL-модов
+/// и в самих каталогах (mods + compat, до двух уровней вложенности).
+pub fn resolve_missing(mods: &mut [ModEntry], dirs: &[PathBuf]) {
+    let known: Vec<String> = mods
+        .iter()
+        .filter(|entry| entry.kind == "dll")
+        .flat_map(|entry| {
+            let mut keys = vec![manifest::dep_key(&entry.file_name)];
+            keys.push(entry.mod_id.trim().to_ascii_lowercase());
+            keys
+        })
+        .filter(|key| !key.is_empty())
+        .collect();
+    for entry in mods.iter_mut() {
+        if entry.kind != "dll" || entry.deps.is_empty() {
+            continue;
+        }
+        let self_key = manifest::dep_key(&entry.file_name);
+        entry.missing = entry
+            .deps
+            .iter()
+            .filter(|dep| {
+                let key = manifest::dep_key(dep);
+                if key.is_empty() || key == self_key {
+                    return false;
+                }
+                let among_mods = known.contains(&key);
+                let on_disk = dirs.iter().any(|dir| dir_has_file(dir, &key, 2));
+                !(among_mods || on_disk)
+            })
+            .cloned()
+            .collect();
+    }
+}
+
+fn dir_has_file(dir: &Path, key: &str, depth: u8) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let name = path
+                .file_name()
+                .map(|value| value.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if manifest::dep_key(&name) == key {
+                return true;
+            }
+        } else if depth > 0 && path.is_dir() && dir_has_file(&path, key, depth - 1) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn read_dll_metadata(loader: &Path, dir: &Path) -> Vec<DllMeta> {
@@ -311,5 +442,100 @@ mod tests {
     fn metadata_survives_bad_output() {
         let dir = std::env::temp_dir().join("illusio-no-loader-here");
         assert!(read_dll_metadata(&PathBuf::from("/nonexistent/loader"), &dir).is_empty());
+    }
+
+    #[test]
+    fn manifest_fields_pass_through_metadata() {
+        let dir =
+            std::env::temp_dir().join(format!("illusio-mods-manifest-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join("full.dll")).unwrap();
+        let metadata = vec![DllMeta {
+            file_name: "full.dll".into(),
+            name: "Full".into(),
+            mod_id: "full-mod".into(),
+            author: "nick".into(),
+            engine: ">=250".into(),
+            fork: "wizards-den".into(),
+            deps: vec!["Dep.dll".into()],
+            manifest: true,
+            ..DllMeta::default()
+        }];
+        let mods = scan_mods(&dir, &metadata).unwrap();
+        assert_eq!(mods[0].mod_id, "full-mod");
+        assert_eq!(mods[0].author, "nick");
+        assert_eq!(mods[0].engine, ">=250");
+        assert_eq!(mods[0].fork, "wizards-den");
+        assert_eq!(mods[0].deps, vec!["Dep.dll"]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn zip_manifest_fills_metadata() {
+        let dir = std::env::temp_dir().join(format!("illusio-zip-manifest-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("styled.zip");
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file(
+                "illusio.json",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        std::io::Write::write_all(
+            &mut writer,
+            br#"{"name":"Styled","version":"3.1","author":"me","dependencies":[]}"#,
+        )
+        .unwrap();
+        writer.finish().unwrap();
+        let mods = scan_mods(&dir, &[]).unwrap();
+        assert_eq!(mods[0].name, "Styled");
+        assert_eq!(mods[0].version, "3.1");
+        assert_eq!(mods[0].author, "me");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn resolve_missing_reports_absent_deps() {
+        let dir = std::env::temp_dir().join(format!("illusio-deps-miss-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::File::create(dir.join("present.dll")).unwrap();
+        let mut mods = vec![
+            ModEntry {
+                kind: "dll".into(),
+                file_name: "alpha.dll".into(),
+                deps: vec!["present.dll".into(), "Ghost.dll".into()],
+                ..ModEntry::default()
+            },
+            ModEntry {
+                kind: "dll".into(),
+                file_name: "present.dll".into(),
+                ..ModEntry::default()
+            },
+        ];
+        resolve_missing(&mut mods, std::slice::from_ref(&dir));
+        assert!(mods[0].missing.iter().any(|dep| dep.contains("Ghost")));
+        assert!(!mods[0].missing.iter().any(|dep| dep.contains("present")));
+        assert!(mods[1].missing.is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn resolve_missing_accepts_dep_file_on_disk() {
+        let dir = std::env::temp_dir().join(format!("illusio-deps-disk-{}", std::process::id()));
+        let sub = dir.join("pack");
+        fs::create_dir_all(&sub).unwrap();
+        fs::File::create(sub.join("lib.dll")).unwrap();
+        let mut mods = vec![ModEntry {
+            kind: "dll".into(),
+            file_name: "user.dll".into(),
+            deps: vec!["lib".into()],
+            ..ModEntry::default()
+        }];
+        resolve_missing(&mut mods, std::slice::from_ref(&dir));
+        assert!(mods[0].missing.is_empty());
+        fs::remove_dir_all(dir).ok();
     }
 }

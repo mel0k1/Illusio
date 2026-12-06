@@ -12,6 +12,7 @@ pub mod hub;
 pub mod install;
 pub mod ipc;
 mod launch;
+pub mod manifest;
 pub mod modules;
 pub mod packs;
 pub mod socks;
@@ -501,6 +502,7 @@ pub unsafe extern "C" fn illusio_scan_mods(raw: *const c_char) -> *mut c_char {
                         mods.extend(extra);
                     }
                 }
+                sys::resolve_missing(&mut mods, &[dir.clone(), PathBuf::from(&compat)]);
                 serde_json::json!({
                     "ok": true,
                     "mods": mods,
