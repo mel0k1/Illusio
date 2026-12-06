@@ -887,7 +887,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _favoritePrivacyAccepted(String url) async {
-    final result = await Isolate.run(() => Core.fetchInfo(url));
+    final hubs = List<String>.from(this.hubs);
+    final result = await Isolate.run(
+      () => Core.fetchInfo(jsonEncode({'url': url, 'hubs': hubs})),
+    );
     if (result['ok'] != true) {
       return false;
     }
@@ -1933,6 +1936,14 @@ class AppController extends ChangeNotifier {
 
   Future<Map<String, dynamic>> fetchInfo(String url) async {
     return Isolate.run(() => Core.fetchInfo(url));
+  }
+
+  /// Инфо для показа: сначала хабы-релеи (`api/servers/info?url=`), затем сервер напрямую.
+  Future<Map<String, dynamic>> fetchInfoViaHubs(String url) async {
+    final hubs = List<String>.from(this.hubs);
+    return Isolate.run(
+      () => Core.fetchInfo(jsonEncode({'url': url, 'hubs': hubs})),
+    );
   }
 
   List<String> _launchArgList() {

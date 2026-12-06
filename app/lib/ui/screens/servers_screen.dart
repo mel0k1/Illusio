@@ -747,7 +747,8 @@ class _ServerDetailsSheetState extends State<_ServerDetailsSheet> {
   }
 
   Future<void> _loadInfo() async {
-    final result = await widget.controller.fetchInfo(widget.server.address);
+    final result =
+        await widget.controller.fetchInfoViaHubs(widget.server.address);
     if (!mounted) {
       return;
     }

@@ -152,17 +152,40 @@ pub unsafe extern "C" fn illusio_launch(raw: *const c_char) -> *mut c_char {
 
 #[no_mangle]
 pub unsafe extern "C" fn illusio_fetch_info(url: *const c_char) -> *mut c_char {
-    guarded(|| match install::fetch_info(&read_ptr(url)) {
-        Ok(value) => serde_json::json!({
-            "ok": true,
-            "info": value,
-        })
-        .to_string(),
-        Err(message) => serde_json::json!({
-            "ok": false,
-            "error": message,
-        })
-        .to_string(),
+    guarded(|| {
+        let payload = read_ptr(url);
+        let trimmed = payload.trim();
+        let (server, hubs) = if trimmed.starts_with('{') {
+            match serde_json::from_str::<serde_json::Value>(trimmed) {
+                Ok(value) => (
+                    value["url"].as_str().unwrap_or_default().to_string(),
+                    value["hubs"]
+                        .as_array()
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|item| item.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                ),
+                Err(_) => (payload.clone(), Vec::new()),
+            }
+        } else {
+            (payload, Vec::new())
+        };
+        match install::fetch_info_via_hubs(&server, &hubs) {
+            Ok(value) => serde_json::json!({
+                "ok": true,
+                "info": value,
+            })
+            .to_string(),
+            Err(message) => serde_json::json!({
+                "ok": false,
+                "error": message,
+            })
+            .to_string(),
+        }
     })
 }
 

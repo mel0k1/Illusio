@@ -141,6 +141,50 @@ pub fn fetch_info(server_url: &str) -> Result<ServerInfo, String> {
         .map_err(|error| format!("не удалось разобрать /info: {error}"))
 }
 
+/// Эндпоинты релея `{hub}api/servers/info?url=…` (как `HubApi.GetServerInfo` у официального).
+/// Адрес сервера уходит как есть: хаб сопоставляет его с тем, что сам отдаёт в списке.
+pub fn hub_info_endpoints(server_url: &str, hubs: &[String]) -> Vec<String> {
+    let server = server_url.trim();
+    if server.is_empty() {
+        return Vec::new();
+    }
+    hubs.iter()
+        .filter_map(|hub| {
+            let hub = hub.trim().trim_end_matches('/');
+            if hub.is_empty() {
+                return None;
+            }
+            let base = reqwest::Url::parse(&format!("{hub}/")).ok()?;
+            if !matches!(base.scheme(), "http" | "https") {
+                return None;
+            }
+            let mut endpoint = base.join("api/servers/info").ok()?;
+            endpoint.query_pairs_mut().append_pair("url", server);
+            Some(endpoint.to_string())
+        })
+        .collect()
+}
+
+/// Инфо о сервере через хабы-релеи по очереди; ни один не ответил — прямой запрос к серверу.
+pub fn fetch_info_via_hubs(server_url: &str, hubs: &[String]) -> Result<ServerInfo, String> {
+    let endpoints = hub_info_endpoints(server_url, hubs);
+    if !endpoints.is_empty() {
+        let client = status_client()?;
+        for endpoint in &endpoints {
+            let response = client.get(endpoint).send();
+            let response = match response.and_then(|value| value.error_for_status()) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            if let Ok(info) = response.json::<ServerInfo>() {
+                return Ok(info);
+            }
+        }
+    }
+
+    fetch_info(server_url)
+}
+
 pub fn platform_name() -> &'static str {
     if cfg!(target_os = "windows") {
         "windows"
@@ -1533,6 +1577,40 @@ mod tests {
             "https://game.example.com/info"
         );
         assert_eq!(info_url("https://example.com/"), "https://example.com/info");
+    }
+
+    #[test]
+    fn builds_hub_info_endpoints() {
+        let hubs = vec![
+            "https://hub.spacestation14.com/".to_string(),
+            "https://cdn.blepstation.com/hub".to_string(),
+        ];
+        assert_eq!(
+            hub_info_endpoints(
+                "ss14://game.example.com",
+                &hubs
+            ),
+            vec![
+                "https://hub.spacestation14.com/api/servers/info?url=ss14%3A%2F%2Fgame.example.com".to_string(),
+                "https://cdn.blepstation.com/hub/api/servers/info?url=ss14%3A%2F%2Fgame.example.com"
+                    .to_string(),
+            ]
+        );
+        assert!(hub_info_endpoints("", &hubs).is_empty());
+        assert!(hub_info_endpoints("ss14://game.example.com", &[]).is_empty());
+        assert!(hub_info_endpoints(
+            "ss14://game.example.com",
+            &["".to_string(), "ftp://bad.example.com".to_string()]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn fetch_info_via_hubs_falls_back_without_hubs() {
+        // Пустой список хабов означает прямой запрос; сеть в тестах недоступна,
+        // поэтому проверяем только, что функция не паникует и возвращает ошибку сети.
+        let result = fetch_info_via_hubs("127.0.0.1:1", &[]);
+        assert!(result.is_err());
     }
 
     #[test]
