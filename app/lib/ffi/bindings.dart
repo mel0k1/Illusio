@@ -78,6 +78,12 @@ class Core {
   static final Pointer<Utf8> Function(Pointer<Utf8>) _scanMods = _lib
       .lookup<NativeFunction<TakeStringNative>>('illusio_scan_mods')
       .asFunction();
+  static final Pointer<Utf8> Function(Pointer<Utf8>) _catalogFetch = _lib
+      .lookup<NativeFunction<TakeStringNative>>('illusio_catalog_fetch')
+      .asFunction();
+  static final Pointer<Utf8> Function(Pointer<Utf8>) _modDownload = _lib
+      .lookup<NativeFunction<TakeStringNative>>('illusio_mod_download')
+      .asFunction();
   static final Pointer<Utf8> Function() _modsDir = _lib
       .lookup<NativeFunction<VersionNative>>('illusio_mods_dir')
       .asFunction();
@@ -212,6 +218,12 @@ class Core {
 
   static Map<String, dynamic> scanMods(String dir) =>
       _withString(dir, _scanMods);
+
+  static Map<String, dynamic> catalogFetch(String json) =>
+      _withString(json, _catalogFetch);
+
+  static Map<String, dynamic> modDownload(String json) =>
+      _withString(json, _modDownload);
 
   static Map<String, dynamic> modsDir() => _run(_modsDir);
 

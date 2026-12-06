@@ -545,6 +545,28 @@ class S {
   String missingDeps(String names) => ru
       ? 'нет зависимостей: $names'
       : 'missing dependencies: $names';
+  String get catalogSection => ru ? 'Каталог модов' : 'Mod catalog';
+  String get catalogRefresh => ru ? 'Обновить список' : 'Refresh list';
+  String get catalogNoUrl => ru
+      ? 'URL каталога не задан — укажите его в настройках'
+      : 'Catalog URL is not set — configure it in settings';
+  String get catalogEmptyHint => ru
+      ? 'Каталог — это JSON-список модов по ссылке: имя, версия, автор, зависимости и прямая ссылка для скачивания. Задайте URL в настройках и нажмите «Обновить список».'
+      : 'A catalog is a JSON list of mods at a URL: name, version, author, dependencies and a direct download link. Set the URL in settings and press "Refresh list".';
+  String get catalogFetchHint => ru
+      ? 'Нажмите «Обновить список», чтобы загрузить каталог'
+      : 'Press "Refresh list" to load the catalog';
+  String get catalogStale => ru
+      ? 'Каталог недоступен, показан последний скачанный список'
+      : 'Catalog is unreachable, showing the last fetched list';
+  String get catalogInstalled => ru ? 'установлена' : 'installed';
+  String get catalogDownload => ru ? 'скачать' : 'download';
+  String catalogUpdate(String version) =>
+      ru ? 'обновить до $version' : 'update to $version';
+  String get catalogUrlLabel => ru ? 'URL каталога модов' : 'Mod catalog URL';
+  String get catalogUrlHint => ru
+      ? 'Ссылка на JSON-список модов (пусто — каталог выключен)'
+      : 'Link to a JSON mod list (empty — catalog off)';
   String resPackTarget(String target) =>
       ru ? 'форк: $target' : 'target: $target';
   String resPackFiles(int count) => ru

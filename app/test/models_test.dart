@@ -151,6 +151,46 @@ void main() {
     expect(plain.missing, isEmpty);
   });
 
+  test('catalog entry compares versions and resolves files', () {
+    expect(CatalogEntry.compareVersions('1.10', '1.9'), greaterThan(0));
+    expect(CatalogEntry.compareVersions('1.0', '1.0'), 0);
+    expect(CatalogEntry.compareVersions('250.4', '250'), greaterThan(0));
+    final entry = CatalogEntry.fromMap({
+      'id': 'marsey-name',
+      'name': 'Marsey Name',
+      'version': '1.4.2',
+      'author': 'marsey',
+      'url': 'https://host/files/Marsey.Name.dll?token=1',
+      'kind': 'dll',
+    });
+    expect(entry.fileNameFor(), 'Marsey.Name.dll');
+    expect(CatalogEntry.fromMap({
+      'url': 'https://host/Pack.zip',
+      'file': 'Explicit.zip',
+    }).fileNameFor(), 'Explicit.zip');
+
+    const installed = [
+      ModEntry(
+        fileName: 'Marsey.Name.dll',
+        path: '/mods/Marsey.Name.dll',
+        size: 1,
+        kind: 'dll',
+        name: 'Marsey Name',
+        description: '',
+        version: '1.4.0',
+        modId: 'marsey-name',
+      ),
+    ];
+    expect(entry.statusFor(installed), CatalogEntry.statusUpdate);
+    expect(entry.statusFor(const []), CatalogEntry.statusMissing);
+    final same = CatalogEntry.fromMap({
+      'id': 'marsey-name',
+      'version': '1.4.0',
+      'url': 'https://host/files/Marsey.Name.dll',
+    });
+    expect(same.statusFor(installed), CatalogEntry.statusSame);
+  });
+
   test('server tags infer from name', () {
     final server = HubServer.fromMap({
       'address': 'ss14://example.com',

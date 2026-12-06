@@ -2,6 +2,7 @@
 
 pub mod acz;
 pub mod auth;
+pub mod catalog;
 pub mod config;
 pub mod cull;
 pub mod engine;
@@ -510,6 +511,64 @@ pub unsafe extern "C" fn illusio_scan_mods(raw: *const c_char) -> *mut c_char {
                 })
                 .to_string()
             }
+            Err(message) => serde_json::json!({
+                "ok": false,
+                "error": message,
+            })
+            .to_string(),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn illusio_catalog_fetch(raw: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let payload = read_ptr(raw);
+        let url = if payload.trim().starts_with('{') {
+            serde_json::from_str::<serde_json::Value>(payload.trim())
+                .ok()
+                .and_then(|value| value["url"].as_str().map(str::to_string))
+                .unwrap_or_default()
+        } else {
+            payload
+        };
+        match catalog::fetch(&url) {
+            Ok((catalog, stale)) => serde_json::json!({
+                "ok": true,
+                "stale": stale,
+                "fetched_at": catalog.fetched_at,
+                "mods": catalog.entries,
+            })
+            .to_string(),
+            Err(message) => serde_json::json!({
+                "ok": false,
+                "error": message,
+            })
+            .to_string(),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn illusio_mod_download(raw: *const c_char) -> *mut c_char {
+    guarded(|| {
+        let payload = read_ptr(raw);
+        let parsed: Result<catalog::CatalogEntry, String> =
+            serde_json::from_str(payload.trim()).map_err(|error| error.to_string());
+        match parsed {
+            Ok(entry) => match catalog::download(&entry) {
+                Ok((path, size)) => serde_json::json!({
+                    "ok": true,
+                    "path": path.display().to_string(),
+                    "size": size,
+                })
+                .to_string(),
+                Err(message) => serde_json::json!({
+                    "ok": false,
+                    "error": message,
+                })
+                .to_string(),
+            },
             Err(message) => serde_json::json!({
                 "ok": false,
                 "error": message,

@@ -244,6 +244,160 @@ class ModEntry {
   String sizeLabel(S s) => s.formatBytes(size);
 }
 
+/// Запись каталога модов: манифест плюс ссылка для скачивания.
+class CatalogEntry {
+  const CatalogEntry({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.author,
+    required this.description,
+    required this.url,
+    required this.file,
+    required this.kind,
+    required this.engine,
+    required this.fork,
+    required this.deps,
+  });
+
+  final String id;
+  final String name;
+  final String version;
+  final String author;
+  final String description;
+  final String url;
+  final String file;
+  final String kind;
+  final String engine;
+  final String fork;
+  final List<String> deps;
+
+  String get title => name.isNotEmpty ? name : (id.isNotEmpty ? id : file);
+
+  bool get isZip => kind == 'zip';
+
+  Map<String, dynamic> toDownloadJson() => {
+        'id': id,
+        'name': name,
+        'version': version,
+        'author': author,
+        'description': description,
+        'url': url,
+        'file': file,
+        'kind': kind,
+        'engine': engine,
+        'fork': fork,
+        'dependencies': deps,
+      };
+
+  static CatalogEntry fromMap(Object? raw) {
+    if (raw is! Map) {
+      return const CatalogEntry(
+        id: '',
+        name: '',
+        version: '',
+        author: '',
+        description: '',
+        url: '',
+        file: '',
+        kind: '',
+        engine: '',
+        fork: '',
+        deps: [],
+      );
+    }
+    return CatalogEntry(
+      id: raw['id']?.toString() ?? '',
+      name: raw['name']?.toString() ?? '',
+      version: raw['version']?.toString() ?? '',
+      author: raw['author']?.toString() ?? '',
+      description: raw['description']?.toString() ?? '',
+      url: raw['url']?.toString() ?? '',
+      file: raw['file']?.toString() ?? '',
+      kind: raw['kind']?.toString() ?? '',
+      engine: raw['engine']?.toString() ?? '',
+      fork: raw['fork']?.toString() ?? '',
+      deps:
+          (raw['dependencies'] as List?)?.map((value) => value.toString()).toList() ?? const [],
+    );
+  }
+
+  /// Числовое сравнение версий по сегментам: «1.10» старше «1.9».
+  static int compareVersions(String left, String right) {
+    final a = _segments(left);
+    final b = _segments(right);
+    for (var i = 0; i < a.length && i < b.length; i++) {
+      final cmp = a[i].compareTo(b[i]);
+      if (cmp != 0) {
+        return cmp;
+      }
+    }
+    return a.length.compareTo(b.length);
+  }
+
+  static List<int> _segments(String version) {
+    final result = <int>[];
+    for (final part in version.split(RegExp(r'[.\-+~ ]'))) {
+      final digits = RegExp(r'^\d+').firstMatch(part)?.group(0);
+      if (digits == null) {
+        continue;
+      }
+      result.add(int.tryParse(digits) ?? 0);
+    }
+    return result;
+  }
+
+  /// Статус относительно установленных модов: нет / та же версия / доступно обновление.
+  static const int statusMissing = 0;
+  static const int statusSame = 1;
+  static const int statusUpdate = 2;
+
+  int statusFor(List<ModEntry> installed) {
+    final file = fileNameFor();
+    bool match(ModEntry mod) {
+      if (id.isNotEmpty && mod.modId == id) {
+        return true;
+      }
+      return file.isNotEmpty && mod.fileName == file;
+    }
+
+    final matches = installed.where(match).toList();
+    if (matches.isEmpty) {
+      return statusMissing;
+    }
+    if (version.isEmpty) {
+      return statusSame;
+    }
+    final best = matches.map((mod) => mod.version).reduce(_newer);
+    return compareVersions(version, best) > 0 ? statusUpdate : statusSame;
+  }
+
+  static String _newer(String left, String right) => left.isEmpty
+      ? right
+      : (right.isEmpty ? left : (compareVersions(left, right) >= 0 ? left : right));
+
+  String fileNameFor() {
+    if (file.trim().isNotEmpty) {
+      return file.trim().split('/').last;
+    }
+    final cleaned = url.trim().split(RegExp(r'[?#]')).first;
+    if (cleaned.isEmpty) {
+      return '';
+    }
+    final marker = cleaned.indexOf('://');
+    final withoutScheme = marker >= 0 ? cleaned.substring(marker + 3) : cleaned;
+    final slash = withoutScheme.indexOf('/');
+    if (slash < 0) {
+      return '';
+    }
+    final path = withoutScheme.substring(slash + 1);
+    if (path.isEmpty || path.endsWith('/')) {
+      return '';
+    }
+    return path.split('/').last;
+  }
+}
+
 class ResPackEntry {
   const ResPackEntry({
     required this.dirName,

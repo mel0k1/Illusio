@@ -86,6 +86,8 @@ fn config_roundtrip() {
         admin_guid_value: String::new(),
         mod_logs: false,
         filter_hubs: Vec::new(),
+        catalog_url: "https://mods.example.com/list.json".into(),
+        dll_order: vec!["alpha.dll".into(), "beta.dll".into()],
         update_prerelease: false,
         card_map: true,
         card_preset: true,
@@ -110,6 +112,11 @@ fn config_roundtrip() {
     assert!(loaded.dump_resources);
     assert_eq!(loaded.hubs, vec!["https://hub.example.com/".to_string()]);
     assert_eq!(loaded.avatar_path, "/cfg/avatar.png");
+    assert_eq!(loaded.catalog_url, "https://mods.example.com/list.json");
+    assert_eq!(
+        loaded.dll_order,
+        vec!["alpha.dll".to_string(), "beta.dll".to_string()]
+    );
     assert_eq!(loaded.guest_username, "Гость");
     assert!(loaded.client_logs);
     assert_eq!(loaded.filter_tags, vec!["lang:ru".to_string()]);

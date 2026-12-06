@@ -185,6 +185,10 @@ pub struct Config {
     #[serde(default)]
     pub filter_hubs: Vec<String>,
     #[serde(default)]
+    pub catalog_url: String,
+    #[serde(default)]
+    pub dll_order: Vec<String>,
+    #[serde(default)]
     pub update_prerelease: bool,
     #[serde(default = "default_true")]
     pub card_map: bool,

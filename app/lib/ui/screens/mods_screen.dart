@@ -138,6 +138,8 @@ class _ModsScreenState extends State<ModsScreen> {
                     enabled: controller.dllModsEnabled.contains(mod.path),
                     controller: controller,
                     onToggle: () => controller.toggleDllMod(mod.path),
+                    onMoveUp: () => controller.moveDllMod(mod.path, -1),
+                    onMoveDown: () => controller.moveDllMod(mod.path, 1),
                   ),
                   const SizedBox(height: 10),
                 ],
@@ -162,6 +164,8 @@ class _ModsScreenState extends State<ModsScreen> {
                 ],
               ],
             ],
+            _CatalogSection(controller: controller),
+            const SizedBox(height: 20),
             if (packs.isNotEmpty) ...[
               _KindLabel(s.resPacksSection),
               const SizedBox(height: 10),
@@ -431,6 +435,8 @@ class _ModTile extends StatelessWidget {
     required this.enabled,
     required this.controller,
     required this.onToggle,
+    this.onMoveUp,
+    this.onMoveDown,
   });
 
   final ModEntry mod;
@@ -439,6 +445,8 @@ class _ModTile extends StatelessWidget {
   final bool enabled;
   final AppController controller;
   final VoidCallback onToggle;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
 
   @override
   Widget build(BuildContext context) {
@@ -498,11 +506,313 @@ class _ModTile extends StatelessWidget {
                 ],
               ),
             ),
+            if (onMoveUp != null || onMoveDown != null) ...[
+              Column(
+                children: [
+                  SizedBox(
+                    height: 28,
+                    width: 34,
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      iconSize: 18,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.arrow_upward_outlined),
+                      color: scheme.onSurfaceVariant,
+                      onPressed: onMoveUp,
+                    ),
+                  ),
+                  SizedBox(
+                    height: 28,
+                    width: 34,
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      iconSize: 18,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.arrow_downward_outlined),
+                      color: scheme.onSurfaceVariant,
+                      onPressed: onMoveDown,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 4),
+            ],
             Switch(value: enabled, onChanged: (_) => onToggle()),
           ],
         ),
       ),
     );
+  }
+}
+
+class _CatalogSection extends StatelessWidget {
+  const _CatalogSection({required this.controller});
+
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final s = S.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            _KindLabel(s.catalogSection),
+            const Spacer(),
+            IconButton(
+              tooltip: s.catalogRefresh,
+              onPressed: controller.catalogBusy
+                  ? null
+                  : () => controller.fetchCatalog(),
+              icon: controller.catalogBusy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync_outlined),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          controller.catalogUrl.isEmpty
+              ? s.catalogNoUrl
+              : controller.catalogUrl,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 12),
+        if (controller.catalogError.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Icon(Icons.error_outline,
+                    size: 16, color: scheme.error),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    controller.catalogError,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: scheme.error),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (controller.catalogUrl.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Text(
+              s.catalogEmptyHint,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        else if (controller.catalogMods.isEmpty && !controller.catalogBusy)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Text(
+              s.catalogFetchHint,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        else
+          for (final entry in controller.catalogMods) ...[
+            _CatalogTile(
+              entry: entry,
+              status: entry.statusFor(controller.mods),
+              busy: controller.catalogDownloading,
+              controller: controller,
+            ),
+            const SizedBox(height: 10),
+          ],
+        if (controller.catalogStale && controller.catalogMods.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_outlined,
+                    size: 16, color: scheme.onSurfaceVariant),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    s.catalogStale,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _CatalogTile extends StatelessWidget {
+  const _CatalogTile({
+    required this.entry,
+    required this.status,
+    required this.busy,
+    required this.controller,
+  });
+
+  final CatalogEntry entry;
+  final int status;
+  final bool busy;
+  final AppController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final s = S.of(context);
+    final meta = <String>[
+      if (entry.author.isNotEmpty) '@${entry.author}',
+      if (entry.version.isNotEmpty) 'v${entry.version}',
+      if (entry.engine.isNotEmpty) '${s.engineWord} ${entry.engine}',
+      if (entry.fork.isNotEmpty) '${s.forkWord} ${entry.fork}',
+    ];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(
+              entry.isZip
+                  ? Icons.inventory_2_outlined
+                  : Icons.memory_outlined,
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  entry.title,
+                  style: theme.textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  meta.join(' · '),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                if (entry.description.isNotEmpty)
+                  Text(
+                    entry.description,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _CatalogActionButton(
+            entry: entry,
+            status: status,
+            busy: busy,
+            controller: controller,
+            s: s,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CatalogActionButton extends StatelessWidget {
+  const _CatalogActionButton({
+    required this.entry,
+    required this.status,
+    required this.busy,
+    required this.controller,
+    required this.s,
+  });
+
+  final CatalogEntry entry;
+  final int status;
+  final bool busy;
+  final AppController controller;
+  final S s;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (status == CatalogEntry.statusSame) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          s.catalogInstalled,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: scheme.onSecondaryContainer,
+              ),
+        ),
+      );
+    }
+    final label = status == CatalogEntry.statusUpdate
+        ? s.catalogUpdate(entry.version)
+        : s.catalogDownload;
+    return busy
+        ? const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : FilledButton.tonal(
+            onPressed: () => controller.downloadCatalogMod(entry),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            ),
+            child: Text(label),
+          );
   }
 }
 

@@ -101,6 +101,8 @@ class AppController extends ChangeNotifier {
   String adminGuidValue = '';
   bool modLogs = false;
   List<String> filterHubs = [];
+  String catalogUrl = '';
+  List<String> dllOrder = [];
   bool updatePrerelease = false;
   bool cardMap = true;
   bool cardPreset = true;
@@ -156,6 +158,13 @@ class AppController extends ChangeNotifier {
   bool enginesBusy = false;
   String enginesError = '';
   bool dumpResources = false;
+
+  List<CatalogEntry> catalogMods = [];
+  bool catalogBusy = false;
+  bool catalogStale = false;
+  String catalogError = '';
+  int catalogFetchedAt = 0;
+  bool catalogDownloading = false;
 
   List<HubServer> hubServers = [];
   bool hubLoading = false;
@@ -316,6 +325,10 @@ class AppController extends ChangeNotifier {
       adminGuidValue = config['admin_guid_value']?.toString() ?? '';
       modLogs = config['mod_logs'] == true;
       filterHubs = ((config['filter_hubs'] as List?) ?? const [])
+          .map((value) => value.toString())
+          .toList();
+      catalogUrl = config['catalog_url']?.toString() ?? '';
+      dllOrder = ((config['dll_order'] as List?) ?? const [])
           .map((value) => value.toString())
           .toList();
       updatePrerelease = config['update_prerelease'] == true;
@@ -718,6 +731,8 @@ class AppController extends ChangeNotifier {
       'patch_flyi': patchFlyi,
       'ps_debug': psDebug,
       'filter_hubs': filterHubs,
+      'catalog_url': catalogUrl,
+      'dll_order': dllOrder,
       'update_prerelease': updatePrerelease,
       'card_map': cardMap,
       'card_preset': cardPreset,
@@ -1703,6 +1718,96 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void setCatalogUrl(String value) {
+    catalogUrl = value.trim();
+    notifyListeners();
+    saveConfig();
+  }
+
+  Future<void> fetchCatalog() async {
+    if (catalogBusy) {
+      return;
+    }
+    catalogBusy = true;
+    catalogError = '';
+    notifyListeners();
+    final result = await Isolate.run(
+      () => Core.catalogFetch(jsonEncode({'url': catalogUrl.trim()})),
+    );
+    catalogBusy = false;
+    if (result['ok'] == true) {
+      catalogMods = ((result['mods'] as List?) ?? const [])
+          .map(CatalogEntry.fromMap)
+          .toList();
+      catalogStale = result['stale'] == true;
+      catalogFetchedAt = (result['fetched_at'] as num?)?.toInt() ?? 0;
+    } else {
+      catalogError = result['error']?.toString() ?? '';
+    }
+    notifyListeners();
+  }
+
+  Future<void> downloadCatalogMod(CatalogEntry entry) async {
+    if (catalogDownloading) {
+      return;
+    }
+    catalogDownloading = true;
+    catalogError = '';
+    notifyListeners();
+    final result = await Isolate.run(
+      () => Core.modDownload(jsonEncode(entry.toDownloadJson())),
+    );
+    catalogDownloading = false;
+    if (result['ok'] == true) {
+      await loadMods();
+    } else {
+      catalogError = result['error']?.toString() ?? '';
+    }
+    notifyListeners();
+  }
+
+  /// Порядок применения DLL-модов: перестановка внутри порядка из настроек.
+  void moveDllMod(String path, int delta) {
+    final name = path.split(Platform.pathSeparator).last;
+    final ordered = orderedDllNames();
+    final index = ordered.indexOf(name);
+    if (index < 0) {
+      return;
+    }
+    final target = index + delta;
+    if (target < 0 || target >= ordered.length) {
+      return;
+    }
+    final moved = ordered.removeAt(index);
+    ordered.insert(target, moved);
+    dllOrder
+      ..clear()
+      ..addAll(ordered);
+    notifyListeners();
+    saveConfig();
+  }
+
+  List<String> orderedDllNames() {
+    final known = <String>{};
+    for (final mod in mods) {
+      if (mod.kind == 'dll') {
+        known.add(mod.fileName);
+      }
+    }
+    final ordered = <String>[];
+    for (final name in dllOrder) {
+      if (known.contains(name) && !ordered.contains(name)) {
+        ordered.add(name);
+      }
+    }
+    for (final name in known) {
+      if (!ordered.contains(name)) {
+        ordered.add(name);
+      }
+    }
+    return ordered;
+  }
+
   void toggleMod(String fileName) {
     if (modsEnabled.contains(fileName)) {
       modsEnabled.remove(fileName);
@@ -1850,7 +1955,20 @@ class AppController extends ChangeNotifier {
   }
 
   List<String> enabledDllPaths() {
-    return dllModsEnabled.where((path) => File(path).existsSync()).toList();
+    final order = orderedDllNames();
+    int rank(String path) {
+      final index = order.indexOf(path.split(Platform.pathSeparator).last);
+      if (index >= 0) {
+        return index;
+      }
+      final fallback = dllModsEnabled.indexOf(path);
+      return fallback < 0 ? 1 << 30 : order.length + fallback;
+    }
+
+    return dllModsEnabled
+        .where((path) => File(path).existsSync())
+        .toList()
+      ..sort((left, right) => rank(left).compareTo(rank(right)));
   }
 
   List<String> enabledSubverterPaths() {

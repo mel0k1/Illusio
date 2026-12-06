@@ -32,6 +32,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   final TextEditingController _rpcFakeName = TextEditingController();
   final TextEditingController _hex = TextEditingController();
   final TextEditingController _adminGuid = TextEditingController();
+  final TextEditingController _catalogUrl = TextEditingController();
   late final TabController _tabs = TabController(length: 6, vsync: this);
   bool _proxyBusy = false;
   String _proxyResult = '';
@@ -129,6 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       _hwid.text = controller.hwidValue;
       _rpcFakeName.text = controller.rpcFakeName;
       _adminGuid.text = controller.adminGuidValue;
+      _catalogUrl.text = controller.catalogUrl;
     });
     final path = await controller.configDirPath();
     if (!mounted) {
@@ -150,6 +152,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     _rpcFakeName.dispose();
     _hex.dispose();
     _adminGuid.dispose();
+    _catalogUrl.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -162,6 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         .split(RegExp(r'\s+'))
         .where((value) => value.isNotEmpty)
         .toList();
+    widget.controller.setCatalogUrl(_catalogUrl.text);
     await widget.controller.saveConfig();
     if (!mounted) {
       return;
@@ -1115,6 +1119,14 @@ class _SettingsScreenState extends State<SettingsScreen>
                 subtitle: s.modLogsHint,
                 value: controller.modLogs,
                 onChanged: controller.setModLogs,
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _catalogUrl,
+                decoration: InputDecoration(
+                  labelText: s.catalogUrlLabel,
+                  helperText: s.catalogUrlHint,
+                ),
               ),
               const SizedBox(height: 16),
               Align(
