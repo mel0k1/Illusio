@@ -1,5 +1,7 @@
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::panic::AssertUnwindSafe;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -256,16 +258,118 @@ pub fn hub_url(value: &str) -> String {
     }
 }
 
-fn fetch_hub_servers(hub: &str) -> Result<Vec<HubServer>, String> {
-    let url = hub_url(hub);
-    match fetch_hub_at(&url) {
-        Err(error) if url == DEFAULT_HUB_URL => fetch_hub_at(FALLBACK_HUB_URL).map_err(|_| error),
-        other => other,
+/// Задержка между стартами попыток по разным URL — как `UrlFallbackSet.AttemptDelay`
+/// у официального лаунчера.
+const HUB_ATTEMPT_DELAY: Duration = Duration::from_secs(3);
+
+fn hub_stats() -> &'static Mutex<HashMap<String, u64>> {
+    static STATS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    STATS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn successful_requests(url: &str) -> u64 {
+    hub_stats()
+        .lock()
+        .ok()
+        .and_then(|stats| stats.get(url).copied())
+        .unwrap_or(0)
+}
+
+fn record_hub_success(url: &str) {
+    if let Ok(mut stats) = hub_stats().lock() {
+        *stats.entry(url.to_string()).or_insert(0) += 1;
     }
 }
 
-const HUB_ATTEMPTS: usize = 2;
-const HUB_RETRY_PAUSE: Duration = Duration::from_millis(600);
+/// Кандидаты URL для запроса хаба: у основного хаба есть запасной, у пользовательских —
+/// только сам адрес. Первым стартует URL с наибольшим числом успешных запросов,
+/// как `GetMostSuccessfulUrl` у официального лаунчера.
+fn hub_candidates(hub: &str) -> Vec<String> {
+    let url = hub_url(hub);
+    let mut candidates: Vec<String> = if url == DEFAULT_HUB_URL {
+        vec![DEFAULT_HUB_URL.to_string(), FALLBACK_HUB_URL.to_string()]
+    } else {
+        vec![url]
+    };
+    candidates.sort_by_key(|url| std::cmp::Reverse(successful_requests(url)));
+    candidates
+}
+
+/// Гонка попыток по образцу `HappyEyeballsHttp.ParallelTask` официального лаунчера:
+/// кандидаты стартуют по очереди с задержкой `delay`, выигрывает первый успешный
+/// ответ, остальные попытки завершаются в фоне и их результат отбрасывается.
+/// Быстрый отказ кандидата ускоряет старт следующего, как в оригинале.
+fn race_candidates<T, F>(
+    count: usize,
+    delay: Duration,
+    attempt: F,
+) -> Result<(T, usize), Vec<String>>
+where
+    T: Send + 'static,
+    F: Fn(usize) -> Result<T, String> + Send + Sync + 'static,
+{
+    if count == 0 {
+        return Err(vec!["список URL пуст".to_string()]);
+    }
+    let attempt = Arc::new(attempt);
+    let (sender, receiver) = mpsc::channel::<(usize, Result<T, String>)>();
+    let mut original = Some(sender);
+    let mut started = 0usize;
+    let mut errors: Vec<Option<String>> = vec![None; count];
+    loop {
+        if started < count {
+            let index = started;
+            started += 1;
+            let attempt = Arc::clone(&attempt);
+            let sender = original.as_ref().expect("sender alive until all started").clone();
+            thread::spawn(move || {
+                let result = std::panic::catch_unwind(AssertUnwindSafe(|| attempt(index)))
+                    .unwrap_or_else(|_| Err("попытка завершилась аварийно".to_string()));
+                let _ = sender.send((index, result));
+            });
+            if started == count {
+                drop(original.take());
+            }
+        }
+        let message = if started < count {
+            match receiver.recv_timeout(delay) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match receiver.recv() {
+                Ok(message) => message,
+                Err(_) => break,
+            }
+        };
+        let (index, result) = message;
+        match result {
+            Ok(value) => return Ok((value, index)),
+            Err(error) => errors[index] = Some(error),
+        }
+    }
+    let failures: Vec<String> = errors.into_iter().flatten().collect();
+    Err(if failures.is_empty() {
+        vec!["хаб недоступен".to_string()]
+    } else {
+        failures
+    })
+}
+
+fn fetch_hub_servers(hub: &str) -> Result<Vec<HubServer>, String> {
+    let candidates = Arc::new(hub_candidates(hub));
+    let attempt_candidates = Arc::clone(&candidates);
+    match race_candidates(candidates.len(), HUB_ATTEMPT_DELAY, move |index| {
+        fetch_hub_at(&attempt_candidates[index])
+    }) {
+        Ok((servers, index)) => {
+            record_hub_success(&candidates[index]);
+            Ok(servers)
+        }
+        Err(failures) => Err(failures.join("; ")),
+    }
+}
 
 fn hub_client() -> Result<reqwest::blocking::Client, String> {
     crate::http::with_route(
@@ -297,17 +401,7 @@ fn fetch_once(
 fn fetch_hub_at(hub: &str) -> Result<Vec<HubServer>, String> {
     let client = hub_client()?;
     let endpoint = format!("{}api/servers", hub_url(hub));
-    let mut last_error = String::new();
-    for attempt in 0..HUB_ATTEMPTS {
-        if attempt > 0 {
-            thread::sleep(HUB_RETRY_PAUSE);
-        }
-        match fetch_once(&client, &endpoint) {
-            Ok(servers) => return Ok(servers),
-            Err(error) => last_error = error,
-        }
-    }
-    Err(last_error)
+    fetch_once(&client, &endpoint)
 }
 
 pub fn fetch_servers(hub: &str) -> Result<Vec<HubServer>, String> {
@@ -613,5 +707,105 @@ mod tests {
         assert!(raw.contains("\"url\":\"ss14://wormix14.site\""));
         assert!(raw.contains("\"ms\":42"));
         assert!(raw.contains("\"online\":true"));
+    }
+
+    #[test]
+    fn race_returns_first_success() {
+        let (value, index) = race_candidates(
+            3,
+            Duration::from_millis(30),
+            |index| match index {
+                0 => Err("первая упала".to_string()),
+                1 => {
+                    thread::sleep(Duration::from_millis(40));
+                    Ok("вторая".to_string())
+                }
+                _ => Err("третья упала".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(index, 1);
+        assert_eq!(value, "вторая");
+    }
+
+    #[test]
+    fn race_starts_candidates_with_stagger() {
+        let stamps = Arc::new(Mutex::new(Vec::<(usize, Instant)>::new()));
+        let closure_stamps = Arc::clone(&stamps);
+        let (_, index) = race_candidates(
+            2,
+            Duration::from_millis(120),
+            move |index| {
+                closure_stamps
+                    .lock()
+                    .unwrap()
+                    .push((index, Instant::now()));
+                if index == 0 {
+                    thread::sleep(Duration::from_millis(500));
+                }
+                Ok(format!("кандидат {index}"))
+            },
+        )
+        .unwrap();
+        assert_eq!(index, 1);
+        let stamps = stamps.lock().unwrap().clone();
+        assert_eq!(stamps.len(), 2);
+        let started_at = |index: usize| {
+            stamps
+                .iter()
+                .find(|(candidate, _)| *candidate == index)
+                .map(|(_, instant)| *instant)
+                .expect("candidate stamp")
+        };
+        let gap = started_at(1).duration_since(started_at(0));
+        assert!(gap >= Duration::from_millis(80), "задержка старта: {gap:?}");
+    }
+
+    #[test]
+    fn race_collects_errors_of_all_candidates() {
+        let failures = race_candidates::<String, _>(
+            2,
+            Duration::from_millis(20),
+            |index| Err(format!("отказ {index}")),
+        )
+        .unwrap_err();
+        assert_eq!(
+            failures,
+            vec!["отказ 0".to_string(), "отказ 1".to_string()]
+        );
+    }
+
+    #[test]
+    fn race_rejects_empty_candidate_list() {
+        let error = race_candidates(
+            0,
+            Duration::from_millis(10),
+            |_| Ok(String::new()),
+        )
+        .unwrap_err();
+        assert_eq!(error, vec!["список URL пуст".to_string()]);
+    }
+
+    #[test]
+    fn hub_candidates_use_stats_order() {
+        record_hub_success(FALLBACK_HUB_URL);
+        let candidates = hub_candidates("");
+        assert_eq!(
+            candidates,
+            vec![
+                FALLBACK_HUB_URL.to_string(),
+                DEFAULT_HUB_URL.to_string()
+            ]
+        );
+        let candidates = hub_candidates("https://hub.example.com");
+        assert_eq!(candidates, vec!["https://hub.example.com/".to_string()]);
+    }
+
+    #[test]
+    fn hub_stats_count_successes() {
+        record_hub_success("https://stats.example/");
+        record_hub_success("https://stats.example/");
+        assert_eq!(successful_requests("https://stats.example/"), 2);
+        assert_eq!(successful_requests("https://stats.example/2/"), 0);
     }
 }
