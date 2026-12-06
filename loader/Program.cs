@@ -383,8 +383,12 @@ internal static class BuiltInPatches
     private static readonly string[] BlackholeWhitelist =
         { "say", "whisper", "me", "ooc", "looc", "observe", "suicide" };
 
+    /// <summary>Общие фиксы, которые реально применились; сводка уходит в журнал модов.</summary>
+    private static readonly List<string> Applied = new();
+
     public static void Apply(Harmony harmony)
     {
+        Applied.Clear();
         PatchHwid(harmony);
         if (Flag("ILLUSIO_PATCH_RPC"))
             PatchRpc(harmony);
@@ -396,6 +400,14 @@ internal static class BuiltInPatches
             PatchBlackhole(harmony);
         if (Flag("ILLUSIO_FLYI"))
             PatchFlyi(harmony);
+
+        if (Applied.Count > 0)
+            ModLog.Record($"builtin: {string.Join(", ", Applied)}");
+    }
+
+    private static void Mark(string name)
+    {
+        Applied.Add(name);
     }
 
     private static bool Flag(string name)
@@ -448,6 +460,8 @@ internal static class BuiltInPatches
         }
 
         Console.WriteLine($"[ILLUSIO-PATCH] HWID: режим {mode}, точек патча {patched}");
+        if (patched > 0)
+            Mark($"hwid: {mode}");
     }
 
     private static void PatchRpc(Harmony harmony)
@@ -467,7 +481,14 @@ internal static class BuiltInPatches
         if (update != null)
             harmony.Patch(update, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(ReturnFalse)));
 
+        if (initialize == null && update == null)
+        {
+            Console.WriteLine("[ILLUSIO-PATCH] RPC: методы не найдены");
+            return;
+        }
+
         Console.WriteLine("[ILLUSIO-PATCH] RPC: Discord отключён");
+        Mark("rpc: off");
     }
 
     private static void PatchRpcFake(Harmony harmony)
@@ -488,6 +509,7 @@ internal static class BuiltInPatches
 
         harmony.Patch(update, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(RpcFakePrefix)));
         Console.WriteLine("[ILLUSIO-PATCH] RPC: ник в Discord подменяется");
+        Mark("rpc: fake");
     }
 
     private static void RpcFakePrefix(ref string username)
@@ -507,10 +529,16 @@ internal static class BuiltInPatches
         }
 
         var redial = AccessTools.Method(type, "Redial");
-        if (redial != null)
-            harmony.Patch(redial, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(ReturnFalse)));
+        if (redial == null)
+        {
+            Console.WriteLine("[ILLUSIO-PATCH] JAM: метод Redial не найден");
+            return;
+        }
+
+        harmony.Patch(redial, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(ReturnFalse)));
 
         Console.WriteLine("[ILLUSIO-PATCH] JAM: редиал заблокирован");
+        Mark("jam: redial");
     }
 
     private static void PatchBlackhole(Harmony harmony)
@@ -523,10 +551,16 @@ internal static class BuiltInPatches
         }
 
         var execute = AccessTools.Method(type, "RemoteExecuteCommand");
-        if (execute != null)
-            harmony.Patch(execute, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(BlackholePrefix)));
+        if (execute == null)
+        {
+            Console.WriteLine("[ILLUSIO-PATCH] BLACKHOLE: метод RemoteExecuteCommand не найден");
+            return;
+        }
+
+        harmony.Patch(execute, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(BlackholePrefix)));
 
         Console.WriteLine("[ILLUSIO-PATCH] BLACKHOLE: удалённые команды фильтруются");
+        Mark("blackhole: rec");
     }
 
     private static void PatchFlyi(Harmony harmony)
@@ -555,6 +589,7 @@ internal static class BuiltInPatches
 
         harmony.Patch(method, prefix: new HarmonyMethod(typeof(BuiltInPatches), nameof(FlyiPrefix)));
         Console.WriteLine("[ILLUSIO-PATCH] FLYI: admin GUID форсируется");
+        Mark("flyi: guid");
     }
 
     public static void FlyiPrefix(ref Guid p)
@@ -616,10 +651,13 @@ internal static class BuiltInPatches
         var trimmed = command.TrimStart().TrimStart('/').TrimStart();
         foreach (var allowed in BlackholeWhitelist)
         {
-            if (trimmed.StartsWith(allowed, StringComparison.OrdinalIgnoreCase))
+            if (trimmed.Equals(allowed, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(allowed + " ", StringComparison.OrdinalIgnoreCase))
                 return true;
         }
 
+        Console.WriteLine($"[ILLUSIO-PATCH] BLACKHOLE: заблокировано \"{trimmed}\"");
+        ModLog.Record($"blackhole: заблокировано {trimmed}");
         return false;
     }
 }
@@ -751,6 +789,10 @@ internal class Program
         return TryOpenAssembly(name, out assembly);
     }
 
+    /// <summary>
+    /// Общие фиксы (библиотека BuiltInPatches) и скрытие применяются до модов;
+    /// моды ложатся поверх (ApplyMods / ApplyEnginePatches ниже).
+    /// </summary>
     private void ApplyBuiltInPatches(Assembly clientAssembly)
     {
         var harmony = new Harmony(HarmonyId);
