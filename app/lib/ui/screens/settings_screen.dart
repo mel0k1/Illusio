@@ -2177,7 +2177,7 @@ class _CompatSectionState extends State<_CompatSection> {
     }
 
     final separator = Platform.isWindows ? '\\' : '/';
-    final path = controller.logsPath + separator + 'mods.log';
+    final path = '${controller.logsPath}${separator}mods.log';
     try {
       final text = await Isolate.run(() => File(path).readAsStringSync());
       if (mounted) {
